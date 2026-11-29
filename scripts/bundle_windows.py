@@ -90,9 +90,12 @@ def carries_target(name: str, target: str, tgts: set) -> bool:
 
 
 # Run on a real card here, with a point-cloud checksum matching a reference the same machine made
-# (docs/16). Every other target of a family goes into gpu/<family>/UNTESTED.
+# (docs/16), or by a user with an equivalent check: gfx1010, an RX 5700 XT on Windows with the v0.4.5
+# hip6.2 payload (GitHub issue #7: two full pipelines with byte-identical features and the same poses,
+# mini6 DepthMap repeating bit for bit and strict PASS against CUDA). Every other target of a family
+# goes into gpu/<family>/UNTESTED.
 VALIDATED = {
-    'hip6.2':  ['gfx1012', 'gfx1031'],
+    'hip6.2':  ['gfx1010', 'gfx1012', 'gfx1031'],
     'rocm7.2': ['gfx12-generic'],
 }
 

@@ -1258,7 +1258,11 @@ live: AliceVision's CTest suite or a data-driven suite on the Meshroom side.
 - **Vega** (S). gfx900/906 are untested, and ROCm 7.2 may refuse them
   (`scripts/linux/build-alicevision.sh:6-7`). The ports have only ever run wave32.
 - **Matcher fallback without dot4** (S). Never run on gfx1010 or gfx900, and the forced build was
-  partly recompiled back into `v_dot4` (`docs/07-gpu-matcher.md:100-103`).
+  partly recompiled back into `v_dot4` (`docs/07-gpu-matcher.md:100-103`). 2026-10-11,
+  [#7](https://github.com/dspl1236/Cheshire/issues/7) (fr4nck): an RX 5700 XT (gfx1010, Windows, v0.4.5)
+  ran two full pipelines with `CHESHIRE_MATCHER_KERNEL=u8` set, byte-identical features and the same poses
+  both times. gfx1010 left the Windows UNTESTED list after 0.4.6 (`scripts/bundle_windows.py` VALIDATED).
+  gfx900 is still never run.
 - **NVIDIA beyond Pascal** (M). Every CUDA build defaults to `CHESHIRE_CUDA_ARCHS=61`
   (`scripts/windows/build-alicevision-cuda.cmd:85`), so Turing and newer depend on untested PTX
   JIT. No card of compute 7.5 or higher is available here.

@@ -137,13 +137,14 @@ localise the crash produced an exit code and no output at all.
 
 ## What is actually validated
 
-Eleven targets, three run on a real card. That ratio is worth stating plainly rather than burying,
+Eleven targets, four run on a real card. That ratio is worth stating plainly rather than burying,
 because the failure mode for a wrong code object is not a crash - it is wrong data with no error.
 
 | tier | targets | basis |
 |---|---|---|
 | run on hardware here | gfx1012, gfx1031, gfx12-generic | point-cloud checksum matching a reference the same machine produced |
-| same architecture as a validated chip, not run | gfx1010, gfx1030, gfx1032, gfx1034 | compiled, differs from a tested sibling only in chip configuration |
+| run on hardware by a user | gfx1010 | an RX 5700 XT on Windows, v0.4.5's hip6.2 payload ([#7](https://github.com/dspl1236/Cheshire/issues/7)): two full pipelines with byte-identical features and the same poses; mini6 DepthMap bit-identical run to run and strict PASS against the CUDA reference |
+| same architecture as a validated chip, not run | gfx1030, gfx1032, gfx1034 | compiled, differs from a tested sibling only in chip configuration |
 | architecturally different, not run | gfx1033, gfx1035, gfx1036 (RDNA2 APUs), gfx11-generic | no such hardware here |
 
 The APUs are the row to be careful about. They are unified-memory parts, and the memory bridge -

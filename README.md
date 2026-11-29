@@ -319,11 +319,13 @@ returns wrong data with no error at all. The bundle carries every payload and
 table of PCI IDs, because a table needs an entry for hardware that does not exist yet. Run
 `cheshire-run.cmd --which` to see what it chose ([docs/16](docs/16-bundling.md)).
 
-**Three of the eleven targets have been run on a real card** - gfx1012, gfx1031 and
-`gfx12-generic`. Four more are the same architecture as a tested sibling (gfx1010, gfx1030, gfx1032,
-gfx1034) and four are hardware nobody here owns (the three APUs and `gfx11-generic`). The APUs are
-the row to watch: they are unified-memory parts, and the memory bridge was designed and measured
-against a discrete card behind PCIe. If you run one, please say how it went. The eight are listed in
+**Four of the eleven targets have been run on a real card** - gfx1012, gfx1031 and
+`gfx12-generic` here, and gfx1010 by a user (an RX 5700 XT,
+[#7](https://github.com/dspl1236/Cheshire/issues/7)). Three more are the same architecture as a tested
+sibling (gfx1030, gfx1032, gfx1034) and four are hardware nobody here owns (the three APUs and
+`gfx11-generic`). The APUs are the row to watch: they are unified-memory parts, and the memory bridge
+was designed and measured against a discrete card behind PCIe. If you run one, please say how it
+went. The seven are listed in
 `gpu/<family>/UNTESTED`, and both `cheshire-run.cmd` and the Meshroom launcher announce it on every
 run that selects one. The zips from v0.3.2 to v0.3.7 shipped without the list, and until v0.3.8 the
 Meshroom launcher never read it.
