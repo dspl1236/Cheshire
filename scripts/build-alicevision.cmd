@@ -2,7 +2,7 @@
 rem Full AliceVision build with the HIP depth-map backend (Windows, clang-cl, prebuilt vcpkg deps).
 rem Usage: scripts\build-alicevision.cmd [gfxArch] [configure|build|install]   (default: gfx1201 build)
 setlocal
-call "%~dp0env.cmd"
+call "%~dp0env.cmd" || exit /b 1
 set ARCH=%~1
 if "%ARCH%"=="" set ARCH=gfx1201
 set STEP=%~2
@@ -59,8 +59,11 @@ set LLVMLIB=%LLVMBIN%/llvm-lib.exe
 if not exist "%LLVMLIB%" set LLVMLIB=%R%/tools/venv-rocm/Lib/site-packages/_rocm_sdk_devel/lib/llvm/bin/llvm-lib.exe
 "%LLVMLIB%" /nologo /out:"%STLC%/stlcompat.lib" "%STLC%/std_minmax_element.obj" || exit /b 1
 
+rem OpenMP from the active toolset at every configure: the cache otherwise keeps the folder of the toolset it was
+rem first configured with, and a Build Tools update that removes that folder breaks the link (2026-11-28).
 cmake -S "%R%/third_party/aliceVision" -B "%BLD%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
   "-DCMAKE_EXE_LINKER_FLAGS=%STLC%/stlcompat.lib" ^
+  "-DOpenMP_libomp_LIBRARY=%VCToolsInstallDir:\=/%lib/x64/libomp.lib" ^
   "-DCMAKE_SHARED_LINKER_FLAGS=%STLC%/stlcompat.lib" ^
   "-DCMAKE_C_COMPILER=%LLVMBIN%/clang-cl.exe" ^
   "-DCMAKE_CXX_COMPILER=%LLVMBIN%/clang-cl.exe" ^
