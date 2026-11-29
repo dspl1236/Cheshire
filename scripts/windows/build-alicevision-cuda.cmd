@@ -53,7 +53,10 @@ rem stlcompat.lib has to cover. MSVC is binary compatible across 14.x, and nvcc 
 rem the .cu host passes.
 if not defined CHESHIRE_VS2026 set CHESHIRE_VS2026=C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools
 set CXX_CL=
-for /d %%D in ("%CHESHIRE_VS2026%\VC\Tools\MSVC\*") do if exist "%%D\bin\Hostx64\x64\cl.exe" set CXX_CL=%%D\bin\Hostx64\x64\cl.exe
+rem The VS 2026 C++ toolset by version, not the newest folder: a Build Tools update added 14.52 beside the 14.50
+rem that built v0.4.6 (2026-11-28), and the newest-folder glob would have switched to it silently.
+if not defined CHESHIRE_CXX_MSVC_VER set CHESHIRE_CXX_MSVC_VER=14.50
+for /d %%D in ("%CHESHIRE_VS2026%\VC\Tools\MSVC\%CHESHIRE_CXX_MSVC_VER%*") do if exist "%%D\bin\Hostx64\x64\cl.exe" set CXX_CL=%%D\bin\Hostx64\x64\cl.exe
 if not defined CXX_CL (
   echo   no C++ toolset found under "%CHESHIRE_VS2026%" - set CHESHIRE_VS2026
   exit /b 1
