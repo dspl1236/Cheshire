@@ -5547,6 +5547,91 @@ void DeviceCache::addMipmapImage(int camId,
 """),
 ]
 
+# 17a (after 0.4.6): the GPUs DepthMap runs on. Upstream runs its n-th GPU thread on device n of every device the
+# runtime lists, so Meshroom's nbGPUs 0 put an APU's integrated GPU to work beside the discrete card (issue #8: an RX
+# 7900 XTX beside a HawkPoint gfx1103, whose scheduler hung). utils.cpp gains cheshireDepthMapDevices(): every device on
+# CUDA, as upstream; on HIP the integrated ones are left out beside a discrete one unless CHESHIRE_DEPTHMAP_IGPU=1
+# (hip/compat/include/cheshire/device_choice.h, tested by hip/tests/device_choice), and it logs each device's fate.
+# computeOnMultiGPUs runs thread n on the n-th device of that list.
+STEP17A_UTILS_HPP = [
+    ("#pragma once\n\n// Macros for checking cuda errors\n",
+     "#pragma once\n\n#include <vector>  // cheshire (step 17a)\n\n// Macros for checking cuda errors\n"),
+    ("int listCudaDevices();\n",
+     "int listCudaDevices();\n"
+     "\n"
+     "/**\n"
+     " * @brief cheshire (step 17a): the devices DepthMap runs on, in order; computeOnMultiGPUs runs its n-th GPU thread\n"
+     " *        on the n-th. CUDA builds: every device, as upstream. HIP builds: an integrated GPU beside a discrete one is\n"
+     " *        left out unless CHESHIRE_DEPTHMAP_IGPU=1 (cheshire/device_choice.h). Logs each device's fate.\n"
+     " * @return the device ids\n"
+     " */\n"
+     "std::vector<int> cheshireDepthMapDevices();\n"),
+]
+STEP17A_UTILS_CPP = [
+    ("#include <cuda_runtime.h>\n",
+     "#include <cuda_runtime.h>\n"
+     "\n"
+     "#ifdef CHESHIRE_HIP\n"
+     "#include <aliceVision/depthMap/cuda/hip/cheshire/device_choice.h>  // cheshire (step 17a)\n"
+     "#endif\n"
+     "\n"
+     "#include <algorithm>\n"
+     "#include <string>\n"),
+    ("int getCudaDeviceId()\n",
+     """// cheshire (step 17a): the devices DepthMap runs on (utils.hpp). Every device, as upstream, but on HIP an integrated
+// GPU beside a discrete one is left out unless CHESHIRE_DEPTHMAP_IGPU=1: Meshroom's nbGPUs 0 gave an APU's iGPU tiles
+// beside an RX 7900 XTX and hung it (issue #8), and no APU is validated here. A machine with only integrated GPUs keeps
+// them all.
+std::vector<int> cheshireDepthMapDevices()
+{
+    const int nbDevices = listCudaDevices();
+    std::vector<int> devices;
+#ifdef CHESHIRE_HIP
+    std::vector<bool> integrated(std::max(nbDevices, 0), false);
+    std::vector<std::string> names(integrated.size());
+    for (int i = 0; i < nbDevices; ++i)
+    {
+        cudaDeviceProp p;
+        if (cudaGetDeviceProperties(&p, i) != cudaSuccess)
+            continue;
+        const std::string arch = cheshire::baseArchName(p.gcnArchName);
+        integrated[i] = p.integrated != 0 || cheshire::isIntegratedArch(arch);
+        names[i] = std::string(p.name) + ", " + arch + (integrated[i] ? ", integrated" : "");
+    }
+    devices = cheshire::chooseDevices(integrated, cheshire::env::flag("CHESHIRE_DEPTHMAP_IGPU", false));
+    for (int i = 0; i < nbDevices; ++i)
+    {
+        if (std::find(devices.begin(), devices.end(), i) != devices.end())
+            ALICEVISION_LOG_INFO("cheshire: DepthMap uses GPU device " << i << " (" << names[i] << ")");
+        else
+            ALICEVISION_LOG_INFO("cheshire: DepthMap leaves out GPU device " << i << " (" << names[i]
+                                 << "): an integrated GPU beside a discrete one; CHESHIRE_DEPTHMAP_IGPU=1 uses it too");
+    }
+#else
+    for (int i = 0; i < nbDevices; ++i)
+        devices.push_back(i);
+#endif
+    return devices;
+}
+
+int getCudaDeviceId()
+"""),
+]
+STEP17A_MULTI = [
+    ("    const int nbGPUDevices = listCudaDevices();\n",
+     "    // cheshire (step 17a): the devices to run on (utils.cpp); GPU thread n runs on cheshireDevices[n], not on device n\n"
+     "    const std::vector<int> cheshireDevices = cheshireDepthMapDevices();\n"
+     "    const int nbGPUDevices = static_cast<int>(cheshireDevices.size());\n"),
+    ("        const int cudaDeviceId = 0;\n",
+     "        const int cudaDeviceId = cheshireDevices.at(0);  // cheshire (step 17a)\n"),
+    ('            ALICEVISION_LOG_INFO("CPU thread " << cpuThreadId << " (of " << nbThreads << ") uses CUDA device: " << cudaDeviceId);\n',
+     '            // cheshire (step 17a): cudaDeviceId below is the thread\'s slot; its device is cheshireDevices[cudaDeviceId]\n'
+     '            ALICEVISION_LOG_INFO("CPU thread " << cpuThreadId << " (of " << nbThreads << ") uses CUDA device: " << cheshireDevices[cudaDeviceId]);\n'),
+    ("            gpujob.compute(cudaDeviceId, subcams);\n",
+     "            gpujob.compute(cheshireDevices[cudaDeviceId], subcams);  // cheshire (step 17a)\n"),
+]
+
+
 def patch(path: Path, anchor: str, new: str, *, after: bool = True, once_marker: str = MARK) -> None:
     text = path.read_text(encoding="utf-8")
     if new in text:
@@ -5669,6 +5754,9 @@ TRACKED = [
     "src/aliceVision/depthMap/cuda/device/Patch.cuh",  # 11b
     "src/aliceVision/depthMap/cuda/imageProcessing/deviceMipmappedArray.hpp",  # 12a
     "src/aliceVision/depthMap/cuda/host/LRUCache.hpp",  # 12b
+    "src/aliceVision/depthMap/cuda/host/utils.hpp",  # 17a
+    "src/aliceVision/depthMap/cuda/host/utils.cpp",  # 17a
+    "src/aliceVision/depthMap/computeOnMultiGPUs.cpp",  # 17a
 ]
 
 
@@ -5682,7 +5770,7 @@ def main() -> None:
     for f in ["cuda_runtime.h", "cuda_fp16.h", "math_constants.h"]:
         shutil.copy2(ROOT / "hip" / "compat" / "include" / f, dst / f)
     (dst / "cheshire").mkdir(exist_ok=True)
-    for f in ["cuda_to_hip.h", "bridge.h", "hip_to_cuda.h", "managed_cuda.h", "mipmap_emu.h", "devalloc.h", "env.h"]:
+    for f in ["cuda_to_hip.h", "bridge.h", "hip_to_cuda.h", "managed_cuda.h", "mipmap_emu.h", "devalloc.h", "env.h", "device_choice.h"]:
         shutil.copy2(ROOT / "hip" / "compat" / "include" / "cheshire" / f, dst / "cheshire" / f)
     shutil.copy2(ROOT / "hip" / "port" / "unity" / "depthmap_device_unity.hip", dst / "depthmap_device_unity.hip")
     # header overlay (2-line change) applied in place
@@ -11221,6 +11309,20 @@ void cheshireResidentEnd(void* scope)
             t = t.replace(old, new, 1)
     f16b.write_text(t, encoding="utf-8", newline="")
     patch(AV / "src/aliceVision/matching/CMakeLists.txt", "# Unit tests" + NL, STEP16B_CMAKE, after=False)
+
+    # 17a (after 0.4.6). The GPUs DepthMap runs on: an integrated GPU beside a discrete one is left out on HIP unless
+    #     CHESHIRE_DEPTHMAP_IGPU=1 (STEP17A_*; issue #8). Before 6q, which gives utils.cpp its env.h.
+    for rel17a, steps17a in (("src/aliceVision/depthMap/cuda/host/utils.hpp", STEP17A_UTILS_HPP),
+                             ("src/aliceVision/depthMap/cuda/host/utils.cpp", STEP17A_UTILS_CPP),
+                             ("src/aliceVision/depthMap/computeOnMultiGPUs.cpp", STEP17A_MULTI)):
+        f17a = AV / rel17a
+        t = f17a.read_text(encoding="utf-8")
+        if "step 17a" not in t:
+            for old, new in steps17a:
+                if t.count(old) != 1:
+                    sys.exit(f"an anchor of DepthMap's device choice not found once in {f17a.name} (17a)")
+                t = t.replace(old, new, 1)
+        f17a.write_text(t, encoding="utf-8", newline="")
 
     # 10g (after 0.4.0). The image cache evicts by load order instead of clock(), whose millisecond ties made the
     #     texturing read-ahead evict images before their use (most False Door passes decoded each image twice).

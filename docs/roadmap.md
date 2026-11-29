@@ -1234,8 +1234,27 @@ live: AliceVision's CTest suite or a data-driven suite on the Meshroom side.
   mini6, 16 of 16. Every config but `cpufallback` gave the RX 6750 XT's Linux depth maps byte for
   byte.
 - **RDNA3 discrete** (S, blocked on a tester). No run on any RX 7600-7900 (`README.md:328-329`).
+  2026-10-22, [#8](https://github.com/dspl1236/Cheshire/issues/8) (patmansk): an RX 7900 XTX on Linux, v0.4.0,
+  Photogrammetry and, with `HIP_VISIBLE_DEVICES=0`, Experimental's DepthMap passed. The first RDNA3 run, by a user.
 - **APUs and the bridge on unified memory** (M). No APU has run, and what the bridge does when host
-  RAM is the VRAM is unknown (`docs/16-bundling.md:153-155`).
+  RAM is the VRAM is unknown (`docs/16-bundling.md:153-155`). #8 was the first APU to get work, by accident:
+  DepthMap's `--nbGPUs 0` gave the HawkPoint iGPU (gfx1103) beside the 7900 XTX its share of the views, and its
+  MES hung (kernel log: `MES failed to respond to msg=REMOVE_QUEUE`, MODE2 reset). Step 17a (after 0.4.6) leaves an
+  integrated GPU out of DepthMap beside a discrete one (`CHESHIRE_DEPTHMAP_IGPU=1` keeps it); the choice is tested
+  on its own by `hip/tests/device_choice`, as no machine here has an APU beside a card. Still open: whether the
+  iGPU alone runs (asked on #8), and the stages that take "the first device", which on a board that lists the iGPU
+  first would run on it. The Windows probe (`scripts/windows/cheshire-gpu-select.h`) also reads only device 0's
+  arch to pick the payload. 17a's Linux check (2026-11-29, lgpu-pc, the 11-01 gate's mini6 DepthMap replayed): on
+  the RX 6750 XT alone, v0.4.6 and 17a (also with `CHESHIRE_DEPTHMAP_IGPU=1`) give the gate's 12 maps byte for
+  byte; on both cards (6750 XT + RX 5500 XT) 17a gives v0.4.6's maps byte for byte, and `HIP_VISIBLE_DEVICES=1,0`
+  maps the threads to the reordered devices. Windows (2026-11-29, RX 9070, MSVC 14.50 pinned in env.cmd): the
+  v0.1.0 mini6 replay, default and `CHESHIRE_DEPTHMAP_IGPU=1`, both bit-identical to the pre-17a install's maps
+  (`compare_depthmaps.py --mode exact`), strict PASS against CUDA.
+- **Two-GPU DepthMap does not repeat the one-GPU maps** (S, found in that check, not caused by 17a). With both of
+  lgpu-pc's cards, all 6 mini6 views' maps differ from the 6750 XT's alone, and swapping the device order changes 3
+  of the 6 (271616293, 84712994, 989931723; the other 3 are the same bytes). v0.4.6 does exactly the same. The
+  September note that RDNA1 and RDNA2 agree bit for bit was for one card at a time; what a split changes (each
+  estimator's batches, caches, T cameras) is not looked at yet.
 - **Vega** (S). gfx900/906 are untested, and ROCm 7.2 may refuse them
   (`scripts/linux/build-alicevision.sh:6-7`). The ports have only ever run wave32.
 - **Matcher fallback without dot4** (S). Never run on gfx1010 or gfx900, and the forced build was

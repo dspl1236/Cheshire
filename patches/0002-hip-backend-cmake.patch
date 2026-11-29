@@ -1634,6 +1634,49 @@ index db401e5..0c54e7f 100644
  };
  
  inline std::ostream& operator<<(std::ostream& os, const Tile& tile)
+diff --git a/src/aliceVision/depthMap/computeOnMultiGPUs.cpp b/src/aliceVision/depthMap/computeOnMultiGPUs.cpp
+index 8106b85..2f58ed6 100644
+--- a/src/aliceVision/depthMap/computeOnMultiGPUs.cpp
++++ b/src/aliceVision/depthMap/computeOnMultiGPUs.cpp
+@@ -14,7 +14,9 @@ namespace depthMap {
+ 
+ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPUsToUse)
+ {
+-    const int nbGPUDevices = listCudaDevices();
++    // cheshire (step 17a): the devices to run on (utils.cpp); GPU thread n runs on cheshireDevices[n], not on device n
++    const std::vector<int> cheshireDevices = cheshireDepthMapDevices();
++    const int nbGPUDevices = static_cast<int>(cheshireDevices.size());
+     const int nbCPUThreads = omp_get_max_threads();
+ 
+     ALICEVISION_LOG_INFO("Number of GPU devices: " << nbGPUDevices << ", number of CPU threads: " << nbCPUThreads);
+@@ -31,7 +33,7 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
+     {
+         // the GPU sorting is determined by an environment variable named CUDA_DEVICE_ORDER
+         // possible values: FASTEST_FIRST (default) or PCI_BUS_ID
+-        const int cudaDeviceId = 0;
++        const int cudaDeviceId = cheshireDevices.at(0);  // cheshire (step 17a)
+         gpujob.compute(cudaDeviceId, cams);
+     }
+     else
+@@ -44,7 +46,8 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
+             const int cpuThreadId = omp_get_thread_num();
+             const int cudaDeviceId = cpuThreadId % nbThreads;
+ 
+-            ALICEVISION_LOG_INFO("CPU thread " << cpuThreadId << " (of " << nbThreads << ") uses CUDA device: " << cudaDeviceId);
++            // cheshire (step 17a): cudaDeviceId below is the thread's slot; its device is cheshireDevices[cudaDeviceId]
++            ALICEVISION_LOG_INFO("CPU thread " << cpuThreadId << " (of " << nbThreads << ") uses CUDA device: " << cheshireDevices[cudaDeviceId]);
+ 
+             const int nbCamsPerThread = (cams.size() / nbThreads);
+             const int rcFrom = cudaDeviceId * nbCamsPerThread;
+@@ -62,7 +65,7 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
+                 subcams.push_back(cams[rc]);
+             }
+ 
+-            gpujob.compute(cudaDeviceId, subcams);
++            gpujob.compute(cheshireDevices[cudaDeviceId], subcams);  // cheshire (step 17a)
+         }
+         omp_set_num_threads(previous_count_threads);
+     }
 diff --git a/src/aliceVision/depthMap/cuda/device/Patch.cuh b/src/aliceVision/depthMap/cuda/device/Patch.cuh
 index c3554dc..4d43e9c 100644
 --- a/src/aliceVision/depthMap/cuda/device/Patch.cuh
@@ -2674,6 +2717,69 @@ index 0000000..557c093
 +template <class T>
 +inline hipError_t devMalloc(T** devPtr, size_t bytes) { return bridge::malloc(reinterpret_cast<void**>(devPtr), bytes); }
 +inline hipError_t devFree(void* devPtr) { return bridge::free(devPtr); }
++
++}  // namespace cheshire
+diff --git a/src/aliceVision/depthMap/cuda/hip/cheshire/device_choice.h b/src/aliceVision/depthMap/cuda/hip/cheshire/device_choice.h
+new file mode 100644
+index 0000000..db93590
+--- /dev/null
++++ b/src/aliceVision/depthMap/cuda/hip/cheshire/device_choice.h
+@@ -0,0 +1,57 @@
++// Cheshire (step 17a, after 0.4.6): which GPUs DepthMap runs on.
++//
++// DepthMap runs one estimator per device, and with `--nbGPUs 0` (Meshroom's default) on every device the runtime
++// lists. On a machine with an APU and a discrete card, that includes the APU's integrated GPU: the Linux bundle's
++// generic code objects cover it, so it takes its share of the tiles. Issue #8 (an RX 7900 XTX beside a HawkPoint
++// gfx1103) hung the iGPU's scheduler that way. No APU has been validated here, and the memory bridge was designed and
++// measured on discrete cards behind PCIe. So with a discrete GPU present, the integrated ones are left out by default;
++// CHESHIRE_DEPTHMAP_IGPU=1 keeps them. A machine whose only GPUs are integrated keeps them all: they are all it has.
++//
++// Plain C++ with no runtime calls, so hip/tests/device_choice can test it on its own. utils.cpp (step 17a) asks the
++// runtime and logs the outcome.
++#pragma once
++
++#include <cstddef>
++#include <string>
++#include <vector>
++
++namespace cheshire {
++
++/// The arch name without its target features ("gfx1103:xnack-" -> "gfx1103").
++inline std::string baseArchName(const std::string& gcnArchName)
++{
++    return gcnArchName.substr(0, gcnArchName.find(':'));
++}
++
++/// Whether an arch only ever ships as an APU's integrated GPU. This backs up the runtime's own `integrated` flag in
++/// case a runtime leaves it unset; it never decides which code object runs (the payload choice asks the card).
++inline bool isIntegratedArch(const std::string& gcnArchName)
++{
++    static const char* const apuOnly[] = {
++        "gfx902",  "gfx909",  "gfx90c",  "gfx912",                         // Vega APUs: Raven, Picasso, Renoir/Cezanne
++        "gfx1033", "gfx1035", "gfx1036", "gfx1037",                        // RDNA2 APUs: Van Gogh, Rembrandt, Raphael, Mendocino
++        "gfx1103",                                                         // RDNA3: Phoenix, HawkPoint
++        "gfx1150", "gfx1151", "gfx1152", "gfx1153",                        // RDNA3.5: Strix Point, Strix Halo, Krackan
++    };
++    const std::string a = baseArchName(gcnArchName);
++    for (const char* x : apuOnly)
++        if (a == x)
++            return true;
++    return false;
++}
++
++/// The devices to run on, in the runtime's order, from each device's integrated flag: every device when
++/// includeIntegrated is set or none is discrete, otherwise only the discrete ones.
++inline std::vector<int> chooseDevices(const std::vector<bool>& integrated, bool includeIntegrated)
++{
++    std::vector<int> all, discrete;
++    for (std::size_t i = 0; i < integrated.size(); ++i)
++    {
++        all.push_back(static_cast<int>(i));
++        if (!integrated[i])
++            discrete.push_back(static_cast<int>(i));
++    }
++    return (includeIntegrated || discrete.empty()) ? all : discrete;
++}
 +
 +}  // namespace cheshire
 diff --git a/src/aliceVision/depthMap/cuda/hip/cheshire/env.h b/src/aliceVision/depthMap/cuda/hip/cheshire/env.h
@@ -5830,6 +5936,102 @@ index 294259f..4ef2d9d 100644
  
          buffer = nullptr;
      }
+diff --git a/src/aliceVision/depthMap/cuda/host/utils.cpp b/src/aliceVision/depthMap/cuda/host/utils.cpp
+index cdfbbee..71d3949 100644
+--- a/src/aliceVision/depthMap/cuda/host/utils.cpp
++++ b/src/aliceVision/depthMap/cuda/host/utils.cpp
+@@ -4,12 +4,20 @@
+ // v. 2.0. If a copy of the MPL was not distributed with this file,
+ // You can obtain one at https://mozilla.org/MPL/2.0/.
+ 
++#include <aliceVision/depthMap/cuda/hip/cheshire/env.h>  // cheshire (step 6q): CHESHIRE_* switches
+ #include "utils.hpp"
+ 
+ #include <aliceVision/system/Logger.hpp>
+ 
+ #include <cuda_runtime.h>
+ 
++#ifdef CHESHIRE_HIP
++#include <aliceVision/depthMap/cuda/hip/cheshire/device_choice.h>  // cheshire (step 17a)
++#endif
++
++#include <algorithm>
++#include <string>
++
+ namespace aliceVision {
+ namespace depthMap {
+ 
+@@ -45,6 +53,42 @@ int listCudaDevices()
+     return nbDevices;
+ }
+ 
++// cheshire (step 17a): the devices DepthMap runs on (utils.hpp). Every device, as upstream, but on HIP an integrated
++// GPU beside a discrete one is left out unless CHESHIRE_DEPTHMAP_IGPU=1: Meshroom's nbGPUs 0 gave an APU's iGPU tiles
++// beside an RX 7900 XTX and hung it (issue #8), and no APU is validated here. A machine with only integrated GPUs keeps
++// them all.
++std::vector<int> cheshireDepthMapDevices()
++{
++    const int nbDevices = listCudaDevices();
++    std::vector<int> devices;
++#ifdef CHESHIRE_HIP
++    std::vector<bool> integrated(std::max(nbDevices, 0), false);
++    std::vector<std::string> names(integrated.size());
++    for (int i = 0; i < nbDevices; ++i)
++    {
++        cudaDeviceProp p;
++        if (cudaGetDeviceProperties(&p, i) != cudaSuccess)
++            continue;
++        const std::string arch = cheshire::baseArchName(p.gcnArchName);
++        integrated[i] = p.integrated != 0 || cheshire::isIntegratedArch(arch);
++        names[i] = std::string(p.name) + ", " + arch + (integrated[i] ? ", integrated" : "");
++    }
++    devices = cheshire::chooseDevices(integrated, cheshire::env::flag("CHESHIRE_DEPTHMAP_IGPU", false));
++    for (int i = 0; i < nbDevices; ++i)
++    {
++        if (std::find(devices.begin(), devices.end(), i) != devices.end())
++            ALICEVISION_LOG_INFO("cheshire: DepthMap uses GPU device " << i << " (" << names[i] << ")");
++        else
++            ALICEVISION_LOG_INFO("cheshire: DepthMap leaves out GPU device " << i << " (" << names[i]
++                                 << "): an integrated GPU beside a discrete one; CHESHIRE_DEPTHMAP_IGPU=1 uses it too");
++    }
++#else
++    for (int i = 0; i < nbDevices; ++i)
++        devices.push_back(i);
++#endif
++    return devices;
++}
++
+ int getCudaDeviceId()
+ {
+     int currentCudaDeviceId;
+diff --git a/src/aliceVision/depthMap/cuda/host/utils.hpp b/src/aliceVision/depthMap/cuda/host/utils.hpp
+index 9f15709..9b6bed4 100644
+--- a/src/aliceVision/depthMap/cuda/host/utils.hpp
++++ b/src/aliceVision/depthMap/cuda/host/utils.hpp
+@@ -6,6 +6,8 @@
+ 
+ #pragma once
+ 
++#include <vector>  // cheshire (step 17a)
++
+ // Macros for checking cuda errors
+ #define CHECK_CUDA_RETURN_ERROR(err)                                                                                                                 \
+     if (err != cudaSuccess)                                                                                                                          \
+@@ -48,6 +50,14 @@ namespace depthMap {
+  */
+ int listCudaDevices();
+ 
++/**
++ * @brief cheshire (step 17a): the devices DepthMap runs on, in order; computeOnMultiGPUs runs its n-th GPU thread
++ *        on the n-th. CUDA builds: every device, as upstream. HIP builds: an integrated GPU beside a discrete one is
++ *        left out unless CHESHIRE_DEPTHMAP_IGPU=1 (cheshire/device_choice.h). Logs each device's fate.
++ * @return the device ids
++ */
++std::vector<int> cheshireDepthMapDevices();
++
+ /**
+  * @brief Get the device id currently used for GPU executions.
+  * @return current CUDA device id
 diff --git a/src/aliceVision/depthMap/cuda/imageProcessing/deviceMipmappedArray.cu b/src/aliceVision/depthMap/cuda/imageProcessing/deviceMipmappedArray.cu
 index e059d0d..98ecafd 100644
 --- a/src/aliceVision/depthMap/cuda/imageProcessing/deviceMipmappedArray.cu
