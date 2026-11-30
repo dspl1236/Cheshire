@@ -17,7 +17,7 @@ hands every node back to Meshroom.
 | card | supported |
 |---|---|
 | RX 9070 / 9070 XT (RDNA4) | yes |
-| RX 7000 series, RDNA3/3.5 APUs | yes - an RX 7900 XTX run by a user on Linux ([#8](https://github.com/dspl1236/Cheshire/issues/8)); the Windows payload and the APUs not run |
+| RX 7000 series, RDNA3/3.5 APUs | yes - an RX 7900 XTX, and a HawkPoint iGPU (gfx1103) on its own, run by a user on Linux ([#8](https://github.com/dspl1236/Cheshire/issues/8)); the Windows payload and the other APUs not run |
 | RX 6000 series | yes - gfx1031 (6700/6750) run on hardware here |
 | RX 6500 XT / 6400, RDNA2 APUs | yes, not run on hardware here |
 | RX 5500 / 5500 XT | yes, run on hardware here |
