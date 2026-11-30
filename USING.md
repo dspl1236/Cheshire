@@ -32,7 +32,7 @@ package and say so on every run. If you use one, a note about how it went is gen
 your card needs.
 
 **A machine with more than one GPU.** DepthMap runs on every GPU the runtime lists, one share of the
-views each (Meshroom's GPU count `0` means all of them). After 0.4.6 it leaves out an integrated GPU,
+views each (Meshroom's GPU count `0` means all of them). From 0.4.7 it leaves out an integrated GPU,
 an APU's, when there is a graphics card beside it, and its log names each device:
 
 ```
@@ -41,9 +41,9 @@ cheshire: DepthMap leaves out GPU device 1 (AMD Radeon Graphics, gfx1103, integr
 ```
 
 `CHESHIRE_DEPTHMAP_IGPU=1` gives the integrated GPU work again. No APU has been through a
-reconstruction here, and on the one machine that tried, an RX 7900 XTX beside a HawkPoint iGPU, the
-iGPU hung ([#8](https://github.com/dspl1236/Cheshire/issues/8)). A machine whose only GPU is an APU's
-uses it. The other GPU stages run on the first device the runtime lists. To keep every stage on one
+reconstruction here. On the one machine that tried both together, an RX 7900 XTX beside a HawkPoint
+iGPU, the iGPU hung; the same iGPU on its own ran a full reconstruction
+([#8](https://github.com/dspl1236/Cheshire/issues/8)). A machine whose only GPU is an APU's uses it. The other GPU stages run on the first device the runtime lists. To keep every stage on one
 card, set `HIP_VISIBLE_DEVICES` to its index (the number in those log lines) before starting Meshroom.
 
 ## 2. Install
@@ -174,7 +174,7 @@ the missing feature.
 | exits `0xC000001D` (illegal instruction) | AVX2 build on a pre-2013 CPU | RX 5000/6000 half is `/arch:AVX` and works; an RX 7000/9000 card on such a CPU is not supported |
 | exits `0xC0000005` when detecting | a HIP runtime crashing on load | expected and handled - each runtime is probed in its own process, so this is reported, not fatal |
 | `HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION` (Linux) | `HSA_OVERRIDE_GFX_VERSION` is forcing your card to run another chip's code | unset it. Older setup scripts set it because the bundle only had gfx1030; it now carries native code for every RDNA1-RDNA4 chip and the override does harm |
-| DepthMap ends in `GPU Hang` or the screen resets, on a machine with an APU and a graphics card | up to 0.4.6, DepthMap also gave the APU's integrated GPU its share of the views ([#8](https://github.com/dspl1236/Cheshire/issues/8)) | set `HIP_VISIBLE_DEVICES` to the card's index before starting Meshroom; after 0.4.6 DepthMap leaves the integrated GPU out by itself (§1) |
+| DepthMap ends in `GPU Hang` or the screen resets, on a machine with an APU and a graphics card | up to 0.4.6, DepthMap also gave the APU's integrated GPU its share of the views ([#8](https://github.com/dspl1236/Cheshire/issues/8)) | set `HIP_VISIBLE_DEVICES` to the card's index before starting Meshroom; from 0.4.7 DepthMap leaves the integrated GPU out by itself (§1) |
 | runs out of VRAM | the memory bridge did not spill enough | `CHESHIRE_BRIDGE_VRAM_FRACTION=0.7`, or see §5 |
 | results look wrong | narrow it down with the stage toggles in §5 | each falls back to the CPU path |
 

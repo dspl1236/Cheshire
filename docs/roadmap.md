@@ -953,6 +953,9 @@ large sets).
   (no kernel may need hostcall now, `check_hostcall.py`; 3h); PopSIFT pinned at develop 54f42f3 on upstream's HIP
   port; 16a, 16b; the BA fused projection steps aside for an undistortion model. **Released as v0.4.6 on 2026-11-01**
   (docs/04, "The 0.4.6 release round"; the Linux CUDA package on the GTX 1080 Ti finds the AMD packages' features).
+- **0.4.7, DepthMap's GPUs:** step 17a leaves an integrated GPU out beside a discrete one (#8); gfx1010 off the
+  Windows UNTESTED list (#7); Windows builds pinned to MSVC 14.50. **Released as v0.4.7 on 2026-11-30** (docs/04,
+  "The 0.4.7 release round"; every package gives 0.4.6's depth maps).
 - **Then:** "Hardware coverage" below.
 
 Next:
@@ -1241,8 +1244,10 @@ live: AliceVision's CTest suite or a data-driven suite on the Meshroom side.
   DepthMap's `--nbGPUs 0` gave the HawkPoint iGPU (gfx1103) beside the 7900 XTX its share of the views, and its
   MES hung (kernel log: `MES failed to respond to msg=REMOVE_QUEUE`, MODE2 reset). Step 17a (after 0.4.6) leaves an
   integrated GPU out of DepthMap beside a discrete one (`CHESHIRE_DEPTHMAP_IGPU=1` keeps it); the choice is tested
-  on its own by `hip/tests/device_choice`, as no machine here has an APU beside a card. Still open: whether the
-  iGPU alone runs (asked on #8), and the stages that take "the first device", which on a board that lists the iGPU
+  on its own by `hip/tests/device_choice`, as no machine here has an APU beside a card. The iGPU alone runs:
+  patmansk (#8, 2026-11-30) had a full Photogrammetry Experimental run complete on the HawkPoint iGPU on 2026-11-12,
+  when the 7900 XTX dropped off the bus (OCuLink) - the first APU run of Cheshire's code, on `gfx11-generic`; the hang
+  needs both devices at work. They offered to test 0.4.7 on the dGPU+iGPU machine. Still open: the stages that take "the first device", which on a board that lists the iGPU
   first would run on it. The Windows probe (`scripts/windows/cheshire-gpu-select.h`) also reads only device 0's
   arch to pick the payload. 17a's Linux check (2026-11-29, lgpu-pc, the 11-01 gate's mini6 DepthMap replayed): on
   the RX 6750 XT alone, v0.4.6 and 17a (also with `CHESHIRE_DEPTHMAP_IGPU=1`) give the gate's 12 maps byte for

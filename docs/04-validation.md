@@ -5644,3 +5644,50 @@ the published 0.4.5 CUDA bundle. There is no CUDA reference at the pin: its CUDA
 `cmp_cudapkg046.py`). All eight new-pipeline programs finished from the zip alone, and TracksBuilding is the AMD zip's
 byte for byte. SfMExpanding placed all 41 cameras within 0.0010 % of the scene's radius of the AMD zip's
 reconstruction (rotations within 0.0009°), against 0.0028 % in 0.4.5.
+
+## The 0.4.7 release round (2026-11-29/30)
+
+Built at 6c429e0: step 17a (the GPUs DepthMap runs on, issue #8), gfx1010 off the Windows UNTESTED list (issue #7) and
+the Windows toolset pins. The Linux bundles were built on 2026-11-29 in the jammy container
+(`build/jammy-rebuild.lf.sh main-6c429e0`, 25 min), the Windows packages on 2026-11-30 (`build/chain-047.cmd`:
+`release-047.cmd`, then `cuda-047.cmd`, 43 min) with MSVC 14.50.35717, reinstalled beside the 14.52 a Build Tools update
+had put in its place. Both Linux tarballs need at most `GLIBC_2.35` and `GLIBCXX_3.4.30`.
+
+File by file against 0.4.6's packages (scratchpad tarcmp.py / zipcmp.py): the Linux HIP tarball differs in exactly three
+of its 561 files, `libaliceVision_depthMap_cuda.so.3.4` and the two programs linked against it; the Linux CUDA tarball in
+the seven libraries nvcc compiles (it never builds byte for byte). In the Windows zips nearly every binary differs: the
+toolset reinstall rebuilt everything, and a Windows binary carries its link time. The zips' contents change only where
+expected (`gpu/hip6.2/UNTESTED` without gfx1010, `device_choice.h` among the headers), so the gates decide.
+
+Step 17a changes no depth map on one GPU or two discrete ones, so the references are the 0.4.6 gate's runs:
+
+| package | hardware | 2025.1: mini6 | 2025.1: 41 views | 2023.3: mini6 |
+|---|---|---|---|---|
+| Windows AMD | RX 9070 (rocm7.2 gfx12-generic payload) | 19/19 | base 292 s, verify 732 s, experimental 283 s, fastransacexp 258 s, verifyexp 793 s | 4/4 |
+| Linux AMD | RX 6750 XT on lgpu-pc | base, twice | base 703 s | |
+| Linux CUDA | GTX 1080 Ti (house-pc) | 4/4, and base again | base 581 s, experimental 591 s | 1/1 |
+| Windows CUDA | not run on an NVIDIA card (below) | | | |
+
+**RX 9070** (`build/gate-047/windows-amd.sh`, under `build/gate-guard.ps1`): all 28 runs give the 0.4.6 gate's depth maps,
+digest for digest: mini6 `base` and the eight configurations that change only how the work is done `511a67a516b23214`,
+`experimental` and `verifyexp` `f69110d4eccb2ac5`, `cpufallback` `ed686b1445cce32c`; 41 views `base` and `verify`
+`deab7d69744c2c1c`, `experimental` and `verifyexp` `974ad77e183d5904`; the four 2023.3 runs as 0.4.6's.
+
+**lgpu-pc** (`~/cheshire-gate/gate-047-lgpu.sh` under `gate-guard-lgpu.sh`, the release tarball, sha256 `70873003…`):
+mini6 `base` twice `4b7c87750141edc6`, monstree full `base` `0637c26654667127`, both 0.4.6's; `pin_compare.py` puts the
+41 views at 0.4.6's figures exactly (23,617 features per view, 41 of 41 posed, 91,503 landmarks, RMSE 1.31457).
+
+**GTX 1080 Ti** (`build/gate-cuda047/gatecuda047.sh`, on house-pc under `halt-and-gate.sh`, which stopped ollama and the
+five Plutus units for the gate and started them again after; all six active again): the release tarball (sha256
+`ddcb47ab…`). mini6 `base` three times (with `verify`) `58f8acee4077e4b4`, `experimental` and `verifyexp`
+`dcc1c10b213bd529`; 41 views `base` `26cee318f6305823` and `experimental` `2d7109bba36ed751`; 2023.3 mini6
+`6a4d4f1854eaa2fb`: every one 0.4.6's. 91,324 landmarks, RMSE 1.31465, as in 0.4.6.
+
+**Windows CUDA** got the same smoke test (`build/nightly-cmp/mk_g47.py`, `replay_cudapkg047.py`, `cmp_cudapkg047.py`): all
+eight new-pipeline programs finished from the zip alone, TracksBuilding is the AMD zip's byte for byte, and SfMExpanding
+placed all 41 cameras within 0.0010 % of the scene's radius of the AMD zip's reconstruction (rotations within 0.0009°),
+as in 0.4.6.
+
+Before the round, the fix's DepthMap ran on lgpu-pc's two cards (roadmap, Hardware coverage): the RX 6750 XT alone gave
+the 0.4.6 gate's maps byte for byte, also with `CHESHIRE_DEPTHMAP_IGPU=1`; both cards gave v0.4.6's two-card maps byte for
+byte; `HIP_VISIBLE_DEVICES=1,0` mapped the threads to the reordered devices.
