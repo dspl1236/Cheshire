@@ -1,6 +1,18 @@
-# Cheshire
+<p align="center">
+  <img src="docs/brand/banner.png" alt="Cheshire" width="640">
+</p>
 
-**Meshroom / AliceVision photogrammetry on AMD Radeon GPUs, via HIP.**
+<p align="center"><b>Meshroom / AliceVision photogrammetry on AMD Radeon GPUs, via HIP.</b></p>
+
+<p align="center">
+  <a href="https://github.com/dspl1236/Cheshire/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/dspl1236/Cheshire?color=d946ef"></a>
+  <img alt="GPUs" src="https://img.shields.io/badge/GPUs-AMD%20HIP%20%7C%20NVIDIA%20CUDA-a855f7">
+  <img alt="OS" src="https://img.shields.io/badge/OS-Windows%20%7C%20Linux-8b5cf6">
+  <img alt="Meshroom" src="https://img.shields.io/badge/Meshroom-2023.3%20%7C%202025.1-c084fc">
+  <img alt="license" src="https://img.shields.io/badge/license-MPL--2.0-7c8aa0">
+</p>
+
+---
 
 AliceVision's dense reconstruction (`DepthMap`, the stage Meshroom needs a GPU for) is
 written in CUDA. An official SYCL backend was merged upstream in May 2026
