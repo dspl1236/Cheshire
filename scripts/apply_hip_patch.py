@@ -9809,6 +9809,30 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
             if t.count(old) != 1:
                 sys.exit("the resection loop / report block not found once in ReconstructionEngine_sequentialSfM.cpp (7c)")
             t = t.replace(old, new, 1)
+    # 17b (after 0.4.7). 7c applies the parallel resections afterwards, all computed against the scene as it was, so
+    #     two views of one rig frame can both come back resected: the first one applied sets the rig pose, and the
+    #     second set it again, leaving the first view's observations tested against a pose that was gone. Skip a rig
+    #     view whose pose an earlier view of the group defined, as upstream's loop does when it reaches one and as
+    #     alicevision/AliceVision#2279 does. Only rig datasets reach it.
+    old = ("    auto cheshireApply = [&](int i) {\n"
+           "        const IndexT viewId = bestViewIds.at(i);\n"
+           "        if (cheshireStatus[i] == 1)\n")
+    new = ("    auto cheshireApply = [&](int i) {\n"
+           "        const IndexT viewId = bestViewIds.at(i);\n"
+           "        // cheshire (step 17b): the parallel resections were computed against the scene as it was, so two views of\n"
+           "        // one rig frame can both come back resected. The first one applied sets the rig pose; the next is skipped,\n"
+           "        // as upstream skips a view whose rig is already localized (and as alicevision/AliceVision#2279 does).\n"
+           "        if (cheshireStatus[i] == 1 && _sfmData.getViews().at(viewId)->isPartOfRig() && _sfmData.isPoseAndIntrinsicDefined(viewId))\n"
+           "        {\n"
+           "            ALICEVISION_LOG_DEBUG(\"Resection of image \" << i << \" ( view id: \" << viewId\n"
+           "                                  << \" ) was skipped: an earlier view of this group localized its rig.\");\n"
+           "            cheshireStatus[i] = -1;\n"
+           "        }\n"
+           "        if (cheshireStatus[i] == 1)\n")
+    if "step 17b" not in t:
+        if t.count(old) != 1:
+            sys.exit("the resection apply step not found once in ReconstructionEngine_sequentialSfM.cpp (17b)")
+        t = t.replace(old, new, 1)
     eng7c.write_text(t, encoding="utf-8", newline="")
 
     # 5s. The passes after every bundle-adjustment iteration - the pixel and angle outlier tests

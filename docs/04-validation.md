@@ -5691,3 +5691,25 @@ as in 0.4.6.
 Before the round, the fix's DepthMap ran on lgpu-pc's two cards (roadmap, Hardware coverage): the RX 6750 XT alone gave
 the 0.4.6 gate's maps byte for byte, also with `CHESHIRE_DEPTHMAP_IGPU=1`; both cards gave v0.4.6's two-card maps byte for
 byte; `HIP_VISIBLE_DEVICES=1,0` mapped the threads to the reordered devices.
+
+## After 0.4.7: two views of one rig frame in a resection group (step 17b, 2026-12-10)
+
+Step 7c resects a group's views in parallel against the scene as it was and applies the results afterwards, so two
+views of one rig frame can both come back resected. For a rig view `SfMData::setPose` sets the frame's shared pose: the
+second view applied moved the pose the first had set, and the first view's observations stayed, tested against a pose
+that was gone. Upstream's loop skips a rig view whose pose is already defined when it reaches it, and
+alicevision/AliceVision#2279 (upstream's fix for the same race, issue #2277) skips it in its serial loop. 17b does the
+same in 7c's `cheshireApply`. Only rig datasets reach it.
+
+**Without a rig nothing changes.** Legacy StructureFromMotion on the nightly comparison's 41 views and engine bay
+(`build/nightly-cmp`, the same command lines), the dev build before and after 17b: `cameras.sfm`, `sfm.usda`,
+`sfm_landmarks.usdc`, both `cloud_and_poses` files, `intrinsics_history.csv`, `residuals_histogram.svg` and
+`sfm_report.html` are byte for byte the same. Only times differ (`stats.json`'s `/sfm/time`, `bundle_adjustment.csv`'s
+`Time/BA(s)` column, the log's elapsed time), and the order of `sfm_log.html`'s entries, which 7c writes under a lock
+as the threads finish: the same 339 and 801 entries.
+
+**With a rig.** AliceVision's `SEQUENTIAL_SFM_Known_Rig` scene (10 frames of a two-camera rig, 128 points) resects one
+view per group (`nbFirstUnstableCameras` is 30, the scene has 20 views), so it never meets the case: it passes and
+17b never fires. The same scene with `nbFirstUnstableCameras = 0`, a temporary test case that was not committed, puts
+both views of a frame in one group: 17b skipped 8 views and the test passed, RMSE 0.480 px, 10 poses, 128 landmarks,
+all 20 views localized. The old code was not run on that scene.
