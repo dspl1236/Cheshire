@@ -63,12 +63,15 @@ cd "$AV_BUILD"
 # build's) dropped them, so the code was the x86-64 baseline with AliceVision's SSE paths. AliceVision f2447d4 re-applies
 # the flags on every run: `core` would now mean -march=core2 with SSE3 and core2 tuning, every binary different and none
 # of it gated, and `none` alone would turn the SSE paths off (2026-10-07, docs/04).
+# CMAKE_INSTALL_LIBDIR=lib: GNUInstallDirs picks lib64 on Fedora and other distributions that are not Debian's, and the
+# install, the bundle (which takes the same directory) and the steps below all expect lib (issue #9). It is what
+# Ubuntu gives under /opt already.
 # The bundle's library search takes the PopSift install first: an older libpopsift.so left in $AV_DEPS/lib shadowed it
 # (0.4.4's first bundle shipped 15 chips' PopSIFT while the install had 21).
 cmake "$AV_DEV" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$AV_DEPS;$ROCM" \
-  -DCMAKE_INSTALL_PREFIX="$AV_INSTALL" \
+  -DCMAKE_INSTALL_PREFIX="$AV_INSTALL" -DCMAKE_INSTALL_LIBDIR=lib \
   -DALICEVISION_BUNDLE_PREFIX="$AV_BUNDLE" \
   "-DALICEVISION_BUNDLE_SEARCH_LIBS_PATHS=$POPSIFT_INSTALL/lib;$AV_DEPS/lib;$ROCM/lib;$ROCM/lib/llvm/lib" \
   -DCMAKE_HIP_COMPILER="$ROCM/lib/llvm/bin/clang++" \
@@ -106,8 +109,10 @@ cmake --install .
 cmake --build . --target bundle
 # WSL build boxes carry the WSL flavour of the HSA runtime (probes /dev/dxg, never /dev/kfd);
 # a bundle made there fails hsa_init with OUT_OF_RESOURCES on a real Linux box. Replace it
-# with the standard runtime from AMD's apt repo (hsa-rocr) when it looks like the WSL one.
-if grep -a -q "/dev/dxg" "$AV_BUNDLE/lib/libhsa-runtime64.so.1" && [ "$(stat -c %s "$AV_BUNDLE/lib/libhsa-runtime64.so.1")" -lt 3000000 ]; then
+# with the standard runtime from AMD's apt repo (hsa-rocr) when it looks like the WSL one. The size is the real file's
+# (stat -L): libhsa-runtime64.so.1 is a symlink, 26 bytes, and the standard runtime names /dev/dxg too, so without -L
+# every native bundle looked like WSL's (issue #9, Fedora, where apt-get is not there to replace it).
+if grep -a -q "/dev/dxg" "$AV_BUNDLE/lib/libhsa-runtime64.so.1" && [ "$(stat -L -c %s "$AV_BUNDLE/lib/libhsa-runtime64.so.1")" -lt 3000000 ]; then
   echo "bundle has the WSL HSA runtime; swapping in hsa-rocr from the AMD apt repo"
   T=$(mktemp -d); ( cd "$T" && apt-get download hsa-rocr >/dev/null 2>&1 && dpkg-deb -x hsa-rocr_*.deb x )
   K=$(find "$T/x" -name "libhsa-runtime64.so.1.*" -type f | head -1)
@@ -126,7 +131,12 @@ fi
 # in the previous version of this block expanded to the full version and clobbered the copy it had
 # just made, and the guard was `ls libamd_comgr.so.*`, which a dangling symlink satisfies. The
 # bundle saw no GPU and its tarball was 56 MB short.
-C=$(readlink -f "$ROCM/lib/libamd_comgr.so.3" 2>/dev/null || true)
+# A distribution's ROCm under /usr keeps it in lib64 (Fedora, issue #9); AMD's packages in /opt/rocm/lib.
+C=""
+for d in lib lib64; do
+  C=$(readlink -f "$ROCM/$d/libamd_comgr.so.3" 2>/dev/null || true)
+  [ -n "$C" ] && [ -f "$C" ] && break
+done
 if [ -n "$C" ] && [ -f "$C" ]; then
   rm -f "$AV_BUNDLE"/lib/libamd_comgr.so*
   cp -L "$C" "$AV_BUNDLE/lib/$(basename "$C")"
@@ -135,7 +145,7 @@ if [ -n "$C" ] && [ -f "$C" ]; then
   [ "$sz" -gt 50000000 ] || { echo "libamd_comgr in the bundle is only $sz bytes" >&2; exit 1; }
   echo "added $(basename "$C") to the bundle ($((sz / 1048576)) MB, real file)"
 else
-  echo "no libamd_comgr under $ROCM/lib - HIP would find no GPU; not bundling" >&2
+  echo "no libamd_comgr under $ROCM/lib or $ROCM/lib64 - HIP would find no GPU; not bundling" >&2
   exit 1
 fi
 echo "BUNDLE -> $AV_BUNDLE"

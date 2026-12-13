@@ -9833,7 +9833,75 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
         if t.count(old) != 1:
             sys.exit("the resection apply step not found once in ReconstructionEngine_sequentialSfM.cpp (17b)")
         t = t.replace(old, new, 1)
+    # 17c (after 0.4.7). 7c pushed each view's section of the HTML report under a lock as its resection finished, so
+    #     the report's order changed with the threads: the one output of a seeded run that did. Each resection keeps
+    #     its section, and the group's sections are pushed in group order once the group is applied, the order of
+    #     upstream's loop on one thread (and of alicevision/AliceVision#2279's report). A view 17b skips drops its own:
+    #     upstream's loop would not have resected it. The sections themselves are unchanged.
+    if "step 17c" not in t:
+        for old, new in (
+            ("    // cheshire (step 7c): the report is one stream, and this runs on the parallel resections\n"
+             "#pragma omp critical(cheshireResectionHtml)\n"
+             "    if (!_htmlLogFile.empty())\n"
+             "    {\n"
+             "        using namespace htmlDocument;\n"
+             "        std::ostringstream os;\n"
+             "        os << \"Robust resection of view \" << viewId << \": <br>\";\n"
+             "        _htmlDocStream->pushInfo(htmlMarkup(\"h4\", os.str()));\n",
+             "    // cheshire (step 17c): this runs on the parallel resections, so the view's section of the report is kept with\n"
+             "    // its resection and pushed in group order once the group is applied (resection), not as the threads finish\n"
+             "    if (!_htmlLogFile.empty())\n"
+             "    {\n"
+             "        using namespace htmlDocument;\n"
+             "        std::ostringstream os;\n"
+             "        os << \"Robust resection of view \" << viewId << \": <br>\";\n"
+             "        resectionData.cheshireHtml = htmlMarkup(\"h4\", os.str());\n"),
+            ("           << \"- % points validated: \" << resectionData.vec_inliers.size() / static_cast<float>(resectionData.featuresId.size()) << \"<br>\";\n"
+             "\n"
+             "        _htmlDocStream->pushInfo(os.str());\n",
+             "           << \"- % points validated: \" << resectionData.vec_inliers.size() / static_cast<float>(resectionData.featuresId.size()) << \"<br>\";\n"
+             "\n"
+             "        resectionData.cheshireHtml += os.str();\n"),
+            ("            cheshireStatus[i] = -1;\n"
+             "        }\n"
+             "        if (cheshireStatus[i] == 1)\n",
+             "            cheshireStatus[i] = -1;\n"
+             "            cheshireResections[i].cheshireHtml.clear();  // cheshire (step 17c)\n"
+             "        }\n"
+             "        if (cheshireStatus[i] == 1)\n"),
+            # before 7h, which wraps these loops in its timers and anchors up to the closing brace
+            ("    for (int i : cheshireFirstUse)\n"
+             "    {\n"
+             "        cheshireStatus[i] = cheshireResect(i);\n"
+             "        cheshireApply(i);\n"
+             "    }\n",
+             "    for (int i : cheshireFirstUse)\n"
+             "    {\n"
+             "        cheshireStatus[i] = cheshireResect(i);\n"
+             "        cheshireApply(i);\n"
+             "    }\n"
+             "    // cheshire (step 17c): the views' sections of the report, in group order, whatever order the threads finished in\n"
+             "    if (!_htmlLogFile.empty())\n"
+             "        for (const ResectionData& cheshireResection : cheshireResections)\n"
+             "            if (!cheshireResection.cheshireHtml.empty())\n"
+             "                _htmlDocStream->pushInfo(cheshireResection.cheshireHtml);\n")):
+            if t.count(old) != 1:
+                sys.exit("a resection report anchor not found once in ReconstructionEngine_sequentialSfM.cpp (17c)")
+            t = t.replace(old, new, 1)
     eng7c.write_text(t, encoding="utf-8", newline="")
+    t = eh.read_text(encoding="utf-8")
+    if "step 17c" not in t:
+        old = ("        /// pose estimated by the resection" + NL
+               + "        geometry::Pose3 pose;" + NL
+               + "    };" + NL)
+        if t.count(old) != 1:
+            sys.exit("ResectionData's pose member not found once in ReconstructionEngine_sequentialSfM.hpp (17c)")
+        t = t.replace(old, "        /// pose estimated by the resection" + NL
+                      + "        geometry::Pose3 pose;" + NL
+                      + "        /// cheshire (step 17c): the view's section of the HTML report, pushed in group order" + NL
+                      + "        std::string cheshireHtml;" + NL
+                      + "    };" + NL, 1)
+        eh.write_text(t, encoding="utf-8", newline="")
 
     # 5s. The passes after every bundle-adjustment iteration - the pixel and angle outlier tests
     #     over every observation and the per-pose observation recount - walk the whole scene for a

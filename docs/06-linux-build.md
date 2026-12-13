@@ -86,6 +86,29 @@ Linux binaries need a native-Linux AMD machine for a run-through.
   still the default (`ALICEVISION_HIP_RDC=ON` switches).
 * The Boost.WinAPI define block in the patch is `if (WIN32)`-guarded and does nothing here.
 
+## Fedora (issue #9, 2026-12-12)
+
+A user built from source on Fedora 45 (GCC 16.2, CMake 4.3, Fedora's ROCm 7.2 in `/usr`) for a Radeon AI PRO R9700
+and needed five fixes, all in the scripts since:
+
+* zlib: zlib.net no longer serves 1.3.2 at the superbuild's URL (404). `build-deps.sh` points it at zlib's GitHub
+  release, the same tarball, as upstream's alicevision/AliceVision#2262 does. This hit every fresh Linux build.
+* GCC 16: the yaml-cpp that OpenColorIO builds for itself needs `<cstdint>`; `build-deps.sh` passes
+  `-Dyaml-cpp_CXX_FLAGS=-include cstdint` to OpenColorIO, which starts yaml-cpp's flags from that variable.
+* GCC 15 and later default to C23, where geogram's `triangle.c` does not compile (`trifree`); `-std=gnu17` for geogram.
+* PopSIFT includes rocThrust's and rocPRIM's headers. Fedora packages them apart from `rocm-hip-devel`: install
+  `rocthrust-devel rocprim-devel`. `build-popsift.sh` checks for them first; `CHESHIRE_POPSIFT_HIP_FLAGS` takes `-I`
+  for headers elsewhere.
+* `build-alicevision.sh` pins `CMAKE_INSTALL_LIBDIR=lib` (GNUInstallDirs gives `lib64` on Fedora), reads the HSA
+  runtime's size through its symlink (`stat -L`: Fedora's runtime names `/dev/dxg` too, so the 26-byte symlink made it
+  look like WSL's), and finds `libamd_comgr.so.3` in `$ROCM/lib64`.
+
+Checked in a `fedora:45` container (no GPU): the committed `build-deps.sh` fails on the yaml-cpp and `triangle.c`
+errors with GCC 16.2.1, the fixed one builds geogram and OpenColorIO (yaml-cpp with `-include cstdint`); the runtime,
+comgr and header checks run as the scripts' own lines against Fedora's `rocm-runtime`, `rocm-comgr`,
+`rocthrust-devel` and `rocprim-devel`. Not yet handled: Fedora's ROCm clang is `/usr/lib64/rocm/llvm/bin/clang++`
+(`rocm-clang`), where `$ROCM/lib/llvm/bin/clang++` does not reach with `ROCM_PATH=/usr`.
+
 ## Result (2026-09-03)
 
 * Dependency superbuild: OK after three generic fixes (CMake 4 policy floor for lz4/OpenMesh,

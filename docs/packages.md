@@ -139,4 +139,6 @@ driver predates 26.2.2):
    `CHESHIRE_BRIDGE_LOG=1` if anything spilled.
 
 Expected: mask agreement 1.000, median relative depth error 0.0000, 97-99 % of pixels within
-1 % on every view, and a time somewhere between the RX 6750 XT and the RX 9070 rows.
+1 % on every view, and a time somewhere between the RX 6750 XT and the RX 9070 rows. The Linux
+package runs about a point lower than Windows on the same card (different compiler and runtime): the
+RX 6750 XT's median view 97.5 % against 98.7 %, and an R9700's lowest view 96.2 % (issue #9).

@@ -27,6 +27,22 @@ INST="$ROOT/build/popsift-$NAME-install"
 
 # ERRCHK checks after every kernel launch; off for release builds, on when bringing up a target.
 ERRCHK="${CHESHIRE_POPSIFT_ERRCHK:-OFF}"
+# PopSIFT's sources include rocThrust's headers (common/thrust_setup.h, s_filtergrid.cu), and rocThrust includes
+# rocPRIM's. AMD's ROCm packages put both under /opt/rocm/include; Fedora packages them apart from rocm-hip-devel, so a
+# Fedora ROCm can lack them (issue #9). More HIP flags, -I for headers elsewhere among them, go in
+# CHESHIRE_POPSIFT_HIP_FLAGS; with those set the headers are not looked for here.
+HIP_EXTRA="${CHESHIRE_POPSIFT_HIP_FLAGS:-}"
+if [ -z "$HIP_EXTRA" ]; then
+  where="$ROCM/include"; [ "$where" = /usr/include ] || where="$where or /usr/include"
+  for h in thrust/version.h rocprim/rocprim.hpp; do
+    if [ ! -f "$ROCM/include/$h" ] && [ ! -f "/usr/include/$h" ]; then
+      echo "[popsift] $h is not under $where: PopSIFT needs rocThrust's and rocPRIM's headers." >&2
+      echo "          Fedora: dnf install rocthrust-devel rocprim-devel. AMD's repository: apt install rocthrust-dev rocprim-dev." >&2
+      echo "          Headers somewhere else: CHESHIRE_POPSIFT_HIP_FLAGS=\"-I<dir>\"." >&2
+      exit 1
+    fi
+  done
+fi
 
 echo "[popsift] name=$NAME"
 echo "[popsift] archs=$ARCHS"
@@ -41,7 +57,7 @@ cmake -G Ninja -S "$ROOT/hip/port/popsift" -B "$BLD" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$INST" \
   -DCMAKE_HIP_COMPILER="$ROCM/lib/llvm/bin/clang++" \
-  -DCMAKE_HIP_FLAGS="--rocm-path=$ROCM" \
+  -DCMAKE_HIP_FLAGS="--rocm-path=$ROCM${HIP_EXTRA:+ $HIP_EXTRA}" \
   -DCHESHIRE_POPSIFT_ARCH="$ARCHS" \
   -DCHESHIRE_POPSIFT_ERRCHK="$ERRCHK"
 

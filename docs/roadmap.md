@@ -583,6 +583,7 @@ reaches it. The design is in docs/notes/ba-own-solver.md; the steps, each a go/n
     - Ceres' `DENSE_QR` for the pose-only refinements, now matched.
     - Two data races in upstream's parallel resection, fixed as step 7c. 7c missed one case, two
       views of one rig frame in a group; fixed as step 17b (2026-12-10, docs/04-validation.md).
+      7c's report sections came out in thread order; in group order since step 17c (2026-12-12).
   - The False Door (five cameras) is reproducible too, since 2026-09-29. The last difference was the
     solver's `DENSE_QR` column order, taken from Ceres' address-ordered block list; step 7d's stage
     digests (`CHESHIRE_SFM_DIGEST=1`) found it (docs/notes/ba-own-solver.md).

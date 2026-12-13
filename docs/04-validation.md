@@ -5713,3 +5713,19 @@ view per group (`nbFirstUnstableCameras` is 30, the scene has 20 views), so it n
 17b never fires. The same scene with `nbFirstUnstableCameras = 0`, a temporary test case that was not committed, puts
 both views of a frame in one group: 17b skipped 8 views and the test passed, RMSE 0.480 px, 10 poses, 128 landmarks,
 all 20 views localized. The old code was not run on that scene.
+
+## After 0.4.7: the resection report in group order (step 17c, 2026-12-12)
+
+7c pushed each view's section of `sfm_log.html` (the "Robust resection of view" lines) under a lock as its resection
+finished, so the report's order changed with the threads: the one output of a seeded legacy StructureFromMotion run
+that did (17b above). alicevision/AliceVision#2279 keeps the report in group order, and its test checks the order is the
+same with 1 and 8 threads. 17c keeps each section with its resection and pushes the group's sections in group order
+once the group is applied, the order of upstream's loop on one thread. A view 17b skips drops its section, as upstream's
+loop would not have resected it. The sections themselves are unchanged.
+
+The 41 views and the engine bay, replayed as for 17b: every output but `sfm_log.html`, `stats.json` and
+`bundle_adjustment.csv` is 17b's run byte for byte. `sfm_log.html` holds 17b's 39 and 105 resection sections, the same
+bytes, and the rest of the report is the same; only the sections' order differs. Two runs at 12 OpenMP threads and one
+at 1 (`OMP_NUM_THREADS=1`, the log's "OpenMP will use 1 cores") give the same `sfm_log.html` byte for byte but its
+"elapsed time" line, on both sets, and a second pair on the engine bay the same again. Before 17c, 17b's two runs
+(the builds before and after it, which never reach 17b on these sets) had the sections in different orders.

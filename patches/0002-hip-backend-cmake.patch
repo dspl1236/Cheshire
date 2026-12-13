@@ -14393,7 +14393,7 @@ index 34b25de..ebb7a24 100644
      {
  #pragma omp single nowait
 diff --git a/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp b/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp
-index 097f8c9..26e6dfd 100644
+index 097f8c9..8b90f7c 100644
 --- a/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp
 +++ b/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp
 @@ -5,6 +5,10 @@
@@ -14706,7 +14706,7 @@ index 097f8c9..26e6dfd 100644
              }
  
              // we cannot localize a view if it is part of an initialized rig with unknown rig pose and unknown sub-pose
-@@ -620,27 +798,54 @@ std::set<IndexT> ReconstructionEngine_sequentialSfM::resection(IndexT resectionI
+@@ -620,29 +798,62 @@ std::set<IndexT> ReconstructionEngine_sequentialSfM::resection(IndexT resectionI
                                                              << "\t- rig id: " << view.getRigId() << std::endl
                                                              << "\t- sub-pose id: " << view.getSubPoseId());
  
@@ -14744,6 +14744,7 @@ index 097f8c9..26e6dfd 100644
 +            ALICEVISION_LOG_DEBUG("Resection of image " << i << " ( view id: " << viewId
 +                                  << " ) was skipped: an earlier view of this group localized its rig.");
 +            cheshireStatus[i] = -1;
++            cheshireResections[i].cheshireHtml.clear();  // cheshire (step 17c)
 +        }
 +        if (cheshireStatus[i] == 1)
 +        {
@@ -14754,7 +14755,7 @@ index 097f8c9..26e6dfd 100644
 +        else if (cheshireStatus[i] == 0)
 +        {
 +            ALICEVISION_LOG_DEBUG("Resection of image " << i << " ( view id: " << viewId << " ) was not possible.");
-+        }
+         }
 +    };
 +    {
 +        CheshirePhase cheshireP(CheshireSfmPhases::Resect);
@@ -14766,17 +14767,24 @@ index 097f8c9..26e6dfd 100644
 +        CheshirePhase cheshireP(CheshireSfmPhases::Apply);
 +        for (int i : cheshireParallel)
 +            cheshireApply(i);
-+    }
+     }
 +    {
 +        CheshirePhase cheshireP(CheshireSfmPhases::ResectSerial);
 +        for (int i : cheshireFirstUse)
 +        {
 +            cheshireStatus[i] = cheshireResect(i);
 +            cheshireApply(i);
-         }
-     }
++        }
++    }
++    // cheshire (step 17c): the views' sections of the report, in group order, whatever order the threads finished in
++    if (!_htmlLogFile.empty())
++        for (const ResectionData& cheshireResection : cheshireResections)
++            if (!cheshireResection.cheshireHtml.empty())
++                _htmlDocStream->pushInfo(cheshireResection.cheshireHtml);
  
-@@ -667,6 +872,7 @@ std::set<IndexT> ReconstructionEngine_sequentialSfM::resection(IndexT resectionI
+     ALICEVISION_LOG_DEBUG(
+       "Resection of " << bestViewIds.size() << " new images took "
+@@ -667,6 +878,7 @@ std::set<IndexT> ReconstructionEngine_sequentialSfM::resection(IndexT resectionI
  void ReconstructionEngine_sequentialSfM::triangulate(const std::set<IndexT>& prevReconstructedViews, const std::set<IndexT>& newReconstructedViews)
  {
      auto chrono_start = std::chrono::steady_clock::now();
@@ -14784,7 +14792,7 @@ index 097f8c9..26e6dfd 100644
  
      // allow to use to the old triangulatation algorithm (using 2 views only)
      if (_params.minNbObservationsForTriangulation == 0)
-@@ -711,15 +917,24 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
+@@ -711,15 +923,24 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
  
      // add the new reconstructed views to the graph
      if (_params.useLocalBundleAdjustment)
@@ -14811,7 +14819,7 @@ index 097f8c9..26e6dfd 100644
  
          const std::size_t nbRefinedPoses = _localStrategyGraph->getNbPosesPerState(EEstimatorParameterState::REFINED);
          const std::size_t nbConstantPoses = _localStrategyGraph->getNbPosesPerState(EEstimatorParameterState::CONSTANT);
-@@ -740,11 +955,19 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
+@@ -740,11 +961,19 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
          }
      }
  
@@ -14832,7 +14840,7 @@ index 097f8c9..26e6dfd 100644
          _sfmData.resetParameterStates();
      }
  
-@@ -756,11 +979,17 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
+@@ -756,11 +985,17 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
  
          // bundle adjustment iteration
          {
@@ -14851,7 +14859,7 @@ index 097f8c9..26e6dfd 100644
              // save the current focal lengths values (for each intrinsic) in the history
              if (_params.useLocalBundleAdjustment)
                  _localStrategyGraph->saveIntrinsicsToHistory(_sfmData);
-@@ -771,17 +1000,35 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
+@@ -771,17 +1006,35 @@ bool ReconstructionEngine_sequentialSfM::bundleAdjustment(std::set<IndexT>& newR
              statistics.show();
          }
  
@@ -14891,7 +14899,7 @@ index 097f8c9..26e6dfd 100644
              _localStrategyGraph->removeViews(_sfmData, removedViewsIdIteration);
              ALICEVISION_LOG_DEBUG("Views removed from the local BA graph: " << removedViewsIdIteration);
          }
-@@ -935,6 +1182,17 @@ void ReconstructionEngine_sequentialSfM::calibrateRigs(std::set<IndexT>& updated
+@@ -935,6 +1188,17 @@ void ReconstructionEngine_sequentialSfM::calibrateRigs(std::set<IndexT>& updated
      }
  }
  
@@ -14909,7 +14917,7 @@ index 097f8c9..26e6dfd 100644
  bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConnectionScore>& out_connectedViews,
                                                              const std::set<IndexT>& remainingViewIds) const
  {
-@@ -944,11 +1202,8 @@ bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConn
+@@ -944,11 +1208,8 @@ bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConn
          return false;
  
      // Collect tracksIds
@@ -14923,7 +14931,7 @@ index 097f8c9..26e6dfd 100644
  
      const std::set<IndexT> reconstructedIntrinsics = _sfmData.getReconstructedIntrinsics();
  
-@@ -994,11 +1249,10 @@ bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConn
+@@ -994,11 +1255,10 @@ bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConn
          //  with the already 3D reconstructed trackId
          std::vector<std::size_t> vec_trackIdForResection;
          vec_trackIdForResection.reserve(set_tracksIds.size());
@@ -14939,7 +14947,7 @@ index 097f8c9..26e6dfd 100644
          // Compute an image score based on the number of matches to the 3D scene
          // and the repartition of these features in the image.
          std::size_t score = computeCandidateImageScore(viewId, vec_trackIdForResection);
-@@ -1010,7 +1264,8 @@ bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConn
+@@ -1010,7 +1270,8 @@ bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConn
  
      // Sort by the image score
      std::sort(out_connectedViews.begin(), out_connectedViews.end(), [](const ViewConnectionScore& t1, const ViewConnectionScore& t2) {
@@ -14949,7 +14957,7 @@ index 097f8c9..26e6dfd 100644
      });
      return !out_connectedViews.empty();
  }
-@@ -1493,18 +1748,13 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
+@@ -1493,18 +1754,13 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
      const aliceVision::track::TrackIdSet& set_tracksIds = _map_tracksPerView.at(viewId);
  
      // A2. intersects the track list with the reconstructed
@@ -14973,7 +14981,7 @@ index 097f8c9..26e6dfd 100644
  
      if (resectionData.tracksId.empty())
      {
-@@ -1545,13 +1795,18 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
+@@ -1545,19 +1801,24 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
      // C. Do the resectioning: compute the camera pose.
      ALICEVISION_LOG_INFO("[" << _sfmData.getValidViews().size() + 1 << "/" << _sfmData.getViews().size() << "] Robust Resection of view: " << viewId);
  
@@ -14988,12 +14996,28 @@ index 097f8c9..26e6dfd 100644
                                                          resectionData.pose,
                                                          _params.localizerEstimator);
  
-+    // cheshire (step 7c): the report is one stream, and this runs on the parallel resections
-+#pragma omp critical(cheshireResectionHtml)
++    // cheshire (step 17c): this runs on the parallel resections, so the view's section of the report is kept with
++    // its resection and pushed in group order once the group is applied (resection), not as the threads finish
      if (!_htmlLogFile.empty())
      {
          using namespace htmlDocument;
-@@ -1669,45 +1924,40 @@ void ReconstructionEngine_sequentialSfM::getTracksToTriangulate(const std::set<I
+         std::ostringstream os;
+         os << "Robust resection of view " << viewId << ": <br>";
+-        _htmlDocStream->pushInfo(htmlMarkup("h4", os.str()));
++        resectionData.cheshireHtml = htmlMarkup("h4", os.str());
+ 
+         os.str("");
+         os << std::endl
+@@ -1568,7 +1829,7 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
+            << "- # points validated by robust estimation: " << resectionData.vec_inliers.size() << "<br>"
+            << "- % points validated: " << resectionData.vec_inliers.size() / static_cast<float>(resectionData.featuresId.size()) << "<br>";
+ 
+-        _htmlDocStream->pushInfo(os.str());
++        resectionData.cheshireHtml += os.str();
+     }
+ 
+     if (!bResection)
+@@ -1669,45 +1930,40 @@ void ReconstructionEngine_sequentialSfM::getTracksToTriangulate(const std::set<I
      std::set<IndexT> allTracksInNewViews;
      track::getTracksInImagesFast(newReconstructedViews, _map_tracksPerView, allTracksInNewViews);
  
@@ -15063,7 +15087,7 @@ index 097f8c9..26e6dfd 100644
      Pose3 pose;
      Mat34 P;
      Vec2 x;
-@@ -1716,27 +1966,49 @@ struct ObservationData
+@@ -1716,27 +1972,49 @@ struct ObservationData
      bool isEmpty() const { return cam == nullptr; }
  };
  
@@ -15121,7 +15145,7 @@ index 097f8c9..26e6dfd 100644
  }
  
  }  // namespace
-@@ -1756,6 +2028,15 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1756,6 +2034,15 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
      std::vector<IndexT> setTracksId;  // <trackId>
      std::transform(mapTracksToTriangulate.begin(), mapTracksToTriangulate.end(), std::inserter(setTracksId, setTracksId.begin()), stl::RetrieveKey());
  
@@ -15137,7 +15161,7 @@ index 097f8c9..26e6dfd 100644
  #pragma omp parallel for
      for (int i = 0; i < setTracksId.size(); i++)  // each track (already reconstructed or not)
      {
-@@ -1783,8 +2064,8 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1783,8 +2070,8 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
              IndexT I = *(observations.begin());
              IndexT J = *(observations.rbegin());
  
@@ -15148,7 +15172,7 @@ index 097f8c9..26e6dfd 100644
  
              if (oi.isEmpty() || oj.isEmpty())
              {
-@@ -1804,7 +2085,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1804,7 +2091,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
              const double& acThresholdI = (acThresholdItI != _map_ACThreshold.end()) ? acThresholdItI->second : 4.0;
              const double& acThresholdJ = (acThresholdItJ != _map_ACThreshold.end()) ? acThresholdItJ->second : 4.0;
  
@@ -15157,7 +15181,7 @@ index 097f8c9..26e6dfd 100644
                  oi.pose.depth(X_euclidean) < 0 || oj.pose.depth(X_euclidean) < 0 ||
                  oi.cam->residual(oi.pose, X_euclidean.homogeneous(), oi.x).norm() > acThresholdI ||
                  oj.cam->residual(oj.pose, X_euclidean.homogeneous(), oj.x).norm() > acThresholdJ)
-@@ -1825,7 +2106,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1825,7 +2112,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
                  int i = 0;
                  for (const IndexT& viewId : observations)
                  {
@@ -15166,7 +15190,7 @@ index 097f8c9..26e6dfd 100644
  
                      if (o.isEmpty())
                      {
-@@ -1842,7 +2123,10 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1842,7 +2129,10 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
              Vec4 X_homogeneous = Vec4::Zero();
              std::vector<std::size_t> inliersIndex;
  
@@ -15178,7 +15202,7 @@ index 097f8c9..26e6dfd 100644
  
              homogeneousToEuclidean(X_homogeneous, X_euclidean);
  
-@@ -1872,20 +2156,23 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1872,20 +2162,23 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
                  const double scale = (_params.featureConstraint == EFeatureConstraint::BASIC) ? 0.0 : p.scale();
                  landmark.getObservations()[viewId] = Observation(x, track.featPerView.at(viewId).featureId, scale);
              }
@@ -15212,7 +15236,7 @@ index 097f8c9..26e6dfd 100644
  
  void ReconstructionEngine_sequentialSfM::triangulate2Views(SfMData& scene,
 diff --git a/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.hpp b/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.hpp
-index 9825380..863dc95 100644
+index 9825380..5a40dec 100644
 --- a/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.hpp
 +++ b/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.hpp
 @@ -35,6 +35,8 @@ typedef std::tuple<IndexT, std::size_t, std::size_t, bool> ViewConnectionScore;
@@ -15224,7 +15248,16 @@ index 9825380..863dc95 100644
  class ReconstructionEngine_sequentialSfM : public ReconstructionEngine
  {
    public:
-@@ -352,6 +354,8 @@ class ReconstructionEngine_sequentialSfM : public ReconstructionEngine
+@@ -222,6 +224,8 @@ class ReconstructionEngine_sequentialSfM : public ReconstructionEngine
+         std::vector<track::FeatureId> featuresId;
+         /// pose estimated by the resection
+         geometry::Pose3 pose;
++        /// cheshire (step 17c): the view's section of the HTML report, pushed in group order
++        std::string cheshireHtml;
+     };
+ 
+     /**
+@@ -352,6 +356,8 @@ class ReconstructionEngine_sequentialSfM : public ReconstructionEngine
  
      /// Current resection ID
      IndexT _resectionId;

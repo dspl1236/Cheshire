@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cheshire Linux: build AliceVision's third-party dependencies with its own superbuild
-# (ALICEVISION_BUILD_DEPENDENCIES=ON), CUDA-free. Tested in WSL2 Ubuntu 24.04 with ROCm 7.2.
+# (ALICEVISION_BUILD_DEPENDENCIES=ON), CUDA-free. Tested in WSL2 Ubuntu 24.04 with ROCm 7.2; on Fedora 45 (GCC 16) by a
+# user (issue #9), whose fixes for GCC 15/16 are below.
 # Usage: scripts/linux/build-deps.sh [install-prefix] [build-dir]
 #
 # The four switches pinned OFF below (SuiteSparse, LAPACK, Xerces-C, OpenMP) are what the noble deps that every Linux
@@ -25,6 +26,22 @@ grep -q "include cstdint" "$ASSIMP_CMAKE" || sed -i 's|            -DASSIMP_BUIL
 CERES_CMAKE="$AV_DEV/src/cmake/deps/ceres.cmake"
 grep -q "USE_CUDA" "$CERES_CMAKE" || sed -i 's|            -DMINIGLOG=ON|            -DMINIGLOG=ON\n            -DUSE_CUDA:BOOL=OFF|' "$CERES_CMAKE"
 grep -q "USE_CUDA:BOOL=OFF" "$CERES_CMAKE" || { echo "could not pin USE_CUDA=OFF in $CERES_CMAKE" >&2; exit 1; }
+# zlib from its GitHub release: zlib.net serves only the latest release at its top level and moved 1.3.2 away, so the
+# superbuild's URL answers 404 (issue #9, 2026-12-12). The same tarball (the hash is unchanged); upstream made the same
+# change in alicevision/AliceVision#2262.
+VERSIONS_CMAKE="$AV_DEV/src/cmake/DependenciesVersions.cmake"
+sed -i 's|"https://www.zlib.net/zlib-${DEP_ZLIB_VERSION}.tar.gz"|"https://github.com/madler/zlib/releases/download/v${DEP_ZLIB_VERSION}/zlib-${DEP_ZLIB_VERSION}.tar.gz"|' "$VERSIONS_CMAKE"
+grep -q "github.com/madler/zlib" "$VERSIONS_CMAKE" || { echo "could not point zlib at GitHub in $VERSIONS_CMAKE" >&2; exit 1; }
+# GCC 16: the yaml-cpp that OpenColorIO builds for itself lacks <cstdint> in emitterutils.cpp, as assimp's Draco does
+# above. OCIO's Installyaml-cpp.cmake starts yaml-cpp's CXX flags from yaml-cpp_CXX_FLAGS, which it never sets (issue #9)
+OCIO_CMAKE="$AV_DEV/src/cmake/deps/opencolorio.cmake"
+grep -q "yaml-cpp_CXX_FLAGS" "$OCIO_CMAKE" || sed -i 's|            -DCMAKE_CXX_STANDARD=17|            -DCMAKE_CXX_STANDARD=17\n            "-Dyaml-cpp_CXX_FLAGS=-include cstdint"|' "$OCIO_CMAKE"
+grep -q "yaml-cpp_CXX_FLAGS" "$OCIO_CMAKE" || { echo "could not add <cstdint> to OpenColorIO's yaml-cpp in $OCIO_CMAKE" >&2; exit 1; }
+# GCC 15 and later default to C23, where geogram's bundled triangle.c declares `void trifree();` as a function of no
+# arguments and then calls it with one; C17 as GCC 14 and earlier compiled it (issue #9)
+GEOGRAM_CMAKE="$AV_DEV/src/cmake/deps/geogram.cmake"
+grep -q "std=gnu17" "$GEOGRAM_CMAKE" || sed -i 's|            -DGEOGRAM_WITH_LUA=OFF|            -DGEOGRAM_WITH_LUA=OFF\n            -DCMAKE_C_FLAGS=-std=gnu17|' "$GEOGRAM_CMAKE"
+grep -q "std=gnu17" "$GEOGRAM_CMAKE" || { echo "could not pin C17 for geogram in $GEOGRAM_CMAKE" >&2; exit 1; }
 mkdir -p "$AV_BUILD" "$AV_INSTALL/lib"
 ln -sfn lib "$AV_INSTALL/lib64"
 cd "$AV_BUILD"
