@@ -6144,6 +6144,21 @@ endif()
         t = t.replace(old_bundle, new_bundle, 1)
         top.write_text(t, encoding="utf-8", newline="")
 
+    # 3d. The install RUNPATH on Linux. Upstream writes it as "\\$ORIGIN/../lib;\\$ORIGIN", and in a quoted CMake argument
+    #     "\\" is a literal backslash, so every binary and library got the RUNPATH `\$ORIGIN/../lib:\$ORIGIN`, which the
+    #     loader takes as a directory named "\$ORIGIN" (alicevision/AliceVision#2300, our report). Nothing in a bundle ran
+    #     without LD_LIBRARY_PATH=<bundle>/lib, which the pairing wrappers set, so it never showed inside Meshroom. A plain
+    #     $ORIGIN is right: CMake expands only ${...} and escapes $ for Ninja and Make itself (both checked, CMake 4.4.5).
+    cml = AV / "src/CMakeLists.txt"
+    t = cml.read_text(encoding="utf-8")
+    old_rp = r'set(CMAKE_INSTALL_RPATH "\\$ORIGIN/../${CMAKE_INSTALL_LIBDIR};\\$ORIGIN")'
+    new_rp = 'set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR};$ORIGIN")'
+    if old_rp in t:
+        assert t.count(old_rp) == 1, "the install RUNPATH line is in src/CMakeLists.txt more than once"
+        cml.write_text(t.replace(old_rp, new_rp, 1), encoding="utf-8", newline="\n")
+    elif new_rp not in t:
+        sys.exit("the install RUNPATH line was not found in src/CMakeLists.txt (moved or changed upstream?)")
+
     # 4. depthMap/CMakeLists.txt: HIP source handling + link line
     dm = AV / "src/aliceVision/depthMap/CMakeLists.txt"
     patch(dm,

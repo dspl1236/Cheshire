@@ -11,6 +11,7 @@ packaged here and deployed to whatever AMD box replaces or joins it.
 # Windows side (once): wsl --install -d Ubuntu-24.04 --no-launch
 # inside the distro (root):
 apt-get update && apt-get install -y build-essential cmake ninja-build git wget curl python3 python3-venv
+apt-get install -y patchelf    # the bundle's RUNPATHs (build-alicevision.sh bundle; Fedora: dnf install patchelf)
 wget https://repo.radeon.com/amdgpu-install/7.2/ubuntu/noble/amdgpu-install_7.2.70200-1_all.deb
 apt-get install -y ./amdgpu-install_7.2.70200-1_all.deb
 amdgpu-install -y --usecase=wsl,rocm --no-dkms      # ~10 min, installs /opt/rocm-7.2.0
@@ -104,6 +105,13 @@ exited with -1.
 * `build-alicevision.sh` turns USD on when the deps have it (`pxrConfig.cmake` in the prefix), checks that `pxr_DIR` is
   that prefix, and copies USD's plugin folder into the bundle as `lib/usd`: USD finds its `plugInfo.json` files in a
   `usd` folder beside its libraries, and AliceVision's bundling copies it on Windows only.
+* The bundle runs without `LD_LIBRARY_PATH` (after 0.4.7). Through 0.4.7 nothing in it did, which the pairing wrappers
+  hid by setting it: AliceVision wrote `$ORIGIN` with a literal backslash (alicevision/AliceVision#2300;
+  `apply_hip_patch.py` 3d fixes the line), the bundle target's `fixup_bundle()` removes every copied library's RUNPATH,
+  and many dependency libraries never had one. After the bundle step, `build-alicevision.sh` and
+  `build-alicevision-cuda.sh` run `bundle-runpath.sh`, which sets one RUNPATH on every ELF file with `patchelf`
+  (`$ORIGIN/../lib` in `bin`, `$ORIGIN` in `lib`) and fails if a binary still misses a library;
+  `wsl-pack-bundle.sh` checks the same before packing. The 2025.1 run on mini6 gave the 0.4.7 gate's depth maps again.
 * Windows: `package_windows.py` and `windows/package-cuda.ps1` copy vcpkg's `bin/usd` into the package's `bin/usd`
   (its `plugInfo.json` files name their DLLs as `../../usd_<name>.dll`), as Meshroom's own bundle has it.
 

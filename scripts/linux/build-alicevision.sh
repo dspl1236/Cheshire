@@ -67,6 +67,10 @@ if [ "$CHESHIRE_USD" = ON ] && [ ! -f "$AV_DEPS/pxrConfig.cmake" ]; then
   echo "CHESHIRE_USD=ON but there is no USD (pxrConfig.cmake) in $AV_DEPS" >&2
   exit 1
 fi
+if [ "$STEP" = bundle ] && ! command -v patchelf > /dev/null; then
+  echo "patchelf is needed to set the bundle's RUNPATHs (apt install patchelf / dnf install patchelf)" >&2
+  exit 1
+fi
 JOBS="${JOBS:-$(nproc)}"
 
 # The submodule working tree has Windows line endings, so a diff taken here would rewrite the
@@ -184,4 +188,6 @@ if [ "$CHESHIRE_USD" = ON ]; then
   done
   echo "added USD's plugin folder ($(find "$AV_BUNDLE/lib/usd" -name plugInfo.json | wc -l) plugInfo.json) and $n libusd files the bundler had not taken"
 fi
+# RUNPATHs, last, once nothing else is copied in: through 0.4.7 nothing in the bundle ran without LD_LIBRARY_PATH.
+bash "$ROOT/scripts/linux/bundle-runpath.sh" "$AV_BUNDLE"
 echo "BUNDLE -> $AV_BUNDLE"

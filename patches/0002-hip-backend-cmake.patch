@@ -45,7 +45,7 @@ index 5d97aa1..4cccd95 100644
  
      category = "Dense Reconstruction"
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 7042ac2..d38bd9e 100644
+index 7042ac2..f9c7b62 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -77,6 +77,8 @@ else()
@@ -57,6 +57,15 @@ index 7042ac2..d38bd9e 100644
  option(ALICEVISION_DEPTHMAP_BACKEND "Compile DepthMap component with support for CUDA or SYCL or both" AUTO)
  trilean_option(ALICEVISION_USE_OPENCV "Enable use of OpenCV algorithms" OFF)
  trilean_option(ALICEVISION_USE_OPENCV_CONTRIB "Enable use of OpenCV algorithms from extra modules" AUTO)
+@@ -147,7 +149,7 @@ if (ALICEVISION_USE_RPATH)
+             "@executable_path/../Frameworks"
+         )
+     elseif (UNIX)
+-        set(CMAKE_INSTALL_RPATH "\\$ORIGIN/../${CMAKE_INSTALL_LIBDIR};\\$ORIGIN")
++        set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR};$ORIGIN")
+     endif()
+ endif()
+ 
 @@ -743,10 +745,19 @@ endif()
  
  if (ALICEVISION_HAVE_CUDA)

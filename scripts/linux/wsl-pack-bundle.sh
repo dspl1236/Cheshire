@@ -93,6 +93,23 @@ bad_elf=$(for f in "$B"/bin/* "$B"/lib/*.so*; do
 done | tr '\n' ' ')
 [ -z "$bad_elf" ] && note ok "no ELF in the bundle needs libcudart or a versioned libpopsift" \
                   || note FAIL "CUDA linkage in a HIP bundle: $bad_elf"
+# A RUNPATH with a literal "\$ORIGIN", as AliceVision wrote it through 0.4.7 (apply_hip_patch.py 3d,
+# alicevision/AliceVision#2300): the loader takes it as a directory of that name, and nothing runs without
+# LD_LIBRARY_PATH. The pairing wrappers set that, so inside Meshroom it never showed.
+esc=$(for f in "$B"/bin/* "$B"/lib/*.so*; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  readelf -d "$f" 2>/dev/null | grep -qE 'R(UN)?PATH.*\\\$ORIGIN' && basename "$f"
+done | wc -l)
+[ "$esc" = 0 ] && note ok "no ELF in the bundle has an escaped \$ORIGIN in its RUNPATH" \
+               || note FAIL "$esc ELF files have a RUNPATH with a literal \\\$ORIGIN (src/CMakeLists.txt; apply_hip_patch.py 3d)"
+# ...and every aliceVision binary finds its libraries in the bundle alone, with no LD_LIBRARY_PATH: the RUNPATHs
+# build-alicevision.sh sets after fixup_bundle() has removed the libraries' own.
+alone=$(for f in "$B"/bin/aliceVision_*; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  env -i ldd "$f" 2>/dev/null | grep -q "not found" && basename "$f"
+done | wc -l)
+[ "$alone" = 0 ] && note ok "every aliceVision binary finds its libraries with no LD_LIBRARY_PATH" \
+                 || note FAIL "$alone aliceVision binaries miss a library with no LD_LIBRARY_PATH (RUNPATHs: build-alicevision.sh)"
 # comgr has to be a REAL file of library size, not merely a name. HIP dlopens it to load code
 # objects; without it every device call reports hipErrorNoDevice. The 2026-09-20 0.3.1 bundle
 # carried libamd_comgr.so.3.0.0 as a 21-byte dangling symlink - the tarball was 56 MB short and the

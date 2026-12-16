@@ -26,6 +26,9 @@ AV_BUILD="${AV_BUILD:-$HOME/av-cuda-build}"
 AV_INSTALL="${AV_INSTALL:-/opt/AliceVision_cuda}"
 AV_BUNDLE="${AV_BUNDLE:-$AV_INSTALL/bundle}"
 JOBS="${JOBS:-$(nproc)}"
+case "$STEP" in configure|build|install) ;; *)
+  command -v patchelf > /dev/null || { echo "patchelf is needed to set the bundle's RUNPATHs (apt install patchelf)" >&2; exit 1; } ;;
+esac
 
 # GPU SIFT. PopSIFT is a CUDA project to begin with (third_party/popsift is a clone of
 # alicevision/popsift at the pinned commit; scripts/apply_popsift_patch.py is what adapts it *to* HIP), so this
@@ -112,3 +115,5 @@ if ls "$AV_BUNDLE"/lib/libcuda.so* >/dev/null 2>&1; then
 fi
 echo "=== CUDA runtime in the bundle"
 ls "$AV_BUNDLE"/lib/libcudart.so* 2>/dev/null || echo "  WARNING: no libcudart in the bundle"
+# RUNPATHs, last, as build-alicevision.sh does for the HIP bundle: through 0.4.7 nothing ran without LD_LIBRARY_PATH.
+bash "$ROOT/scripts/linux/bundle-runpath.sh" "$AV_BUNDLE"
