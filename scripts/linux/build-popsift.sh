@@ -20,6 +20,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ROCM="${ROCM_PATH:-/opt/rocm}"
+source "$ROOT/scripts/linux/rocm-clang.sh"
 NAME="${1:-linux}"
 ARCHS="${2:-gfx1010;gfx1011;gfx1012;gfx1013;gfx10-3-generic;gfx11-generic;gfx12-generic}"
 BLD="$ROOT/build/popsift-$NAME"
@@ -47,16 +48,20 @@ fi
 echo "[popsift] name=$NAME"
 echo "[popsift] archs=$ARCHS"
 echo "[popsift] rocm=$ROCM errchk=$ERRCHK"
+echo "[popsift] hip compiler=$HIP_CLANG"
 echo "[popsift] install=$INST"
 
 # the generated sift_config.h, the source fixes and the unity translation unit
 python3 "$ROOT/scripts/apply_popsift_patch.py" --fetch
 python3 "$ROOT/scripts/apply_popsift_patch.py"
 
+# CMAKE_INSTALL_LIBDIR=lib: GNUInstallDirs gives lib64 on Fedora, and build-alicevision.sh looks for the install's
+# lib/cmake/PopSift (and bundles from lib/); without it AliceVision built without GPU SIFT there, saying so only in a
+# warning (issue #9)
 cmake -G Ninja -S "$ROOT/hip/port/popsift" -B "$BLD" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX="$INST" \
-  -DCMAKE_HIP_COMPILER="$ROCM/lib/llvm/bin/clang++" \
+  -DCMAKE_INSTALL_PREFIX="$INST" -DCMAKE_INSTALL_LIBDIR=lib \
+  -DCMAKE_HIP_COMPILER="$HIP_CLANG" \
   -DCMAKE_HIP_FLAGS="--rocm-path=$ROCM${HIP_EXTRA:+ $HIP_EXTRA}" \
   -DCHESHIRE_POPSIFT_ARCH="$ARCHS" \
   -DCHESHIRE_POPSIFT_ERRCHK="$ERRCHK"

@@ -106,8 +106,45 @@ and needed five fixes, all in the scripts since:
 Checked in a `fedora:45` container (no GPU): the committed `build-deps.sh` fails on the yaml-cpp and `triangle.c`
 errors with GCC 16.2.1, the fixed one builds geogram and OpenColorIO (yaml-cpp with `-include cstdint`); the runtime,
 comgr and header checks run as the scripts' own lines against Fedora's `rocm-runtime`, `rocm-comgr`,
-`rocthrust-devel` and `rocprim-devel`. Not yet handled: Fedora's ROCm clang is `/usr/lib64/rocm/llvm/bin/clang++`
-(`rocm-clang`), where `$ROCM/lib/llvm/bin/clang++` does not reach with `ROCM_PATH=/usr`.
+`rocthrust-devel` and `rocprim-devel`.
+
+Second round (2026-12-15), after the user described the symlink tree they had used to give Fedora's ROCm the
+`/opt/rocm` layout. With `ROCM_PATH=/usr` and no such tree:
+
+* The HIP compiler was the only gap for CMake. Fedora's `rocm-clang` is `/usr/lib64/rocm/llvm/bin/clang++`;
+  `scripts/linux/rocm-clang.sh`, which both build scripts source, looks in `$ROCM/lib/llvm/bin` and then
+  `$ROCM/lib64/rocm/llvm/bin`. Given that compiler, CMake's HIP language takes `/usr` as the ROCm root and
+  `find_package(hip)` finds `/usr/lib64/cmake/hip`. On the Ubuntu build box the lookup gives the same paths as before.
+* The GPU SIFT step (apply_hip_patch.py 4v) linked `$ROCM_PATH/lib/libamdhip64.so`, which is in `lib64` on Fedora;
+  it now finds the library in either.
+* PopSIFT installed to `lib64/` on Fedora (GNUInstallDirs), where `build-alicevision.sh` looks for `lib/cmake/PopSift`:
+  AliceVision then built without GPU SIFT, saying so only in a warning. `build-popsift.sh` pins
+  `CMAKE_INSTALL_LIBDIR=lib`, as `build-alicevision.sh` does.
+* rocThrust needs no `-I`: the device compile searches `/usr/include`, where `rocthrust-devel` puts it.
+* Ceres: the superbuild's `ceres.cmake` asks Ceres for SuiteSparse and LAPACK, and Ceres takes the system's where their
+  devel packages are installed. On Fedora that put FlexiBLAS in the bundle, which cannot find its backends from
+  there, and every node aborted at startup. `build-deps.sh` turns both off, as every shipped Linux Ceres was built
+  (`CERES_NO_SUITESPARSE`, `CERES_NO_LAPACK`, sparse solves through Eigen). This applies to any distribution with
+  those packages, not only Fedora.
+* `meshroom-pair.sh` wrote the Meshroom and bundle directories into each wrapper as given, so a relative path stopped
+  working once Meshroom ran the node from its cache folder. It now makes both absolute, as `meshroom-pair.cmd` always
+  has. This one is not Fedora's either.
+
+Checked in the same container, `ROCM_PATH=/usr`, no symlink tree, each against fc8d85d's scripts: fc8d85d's
+`build-popsift.sh` stops at CMake's HIP compiler check, the new one builds PopSIFT (`gfx12-generic`) into `lib/`,
+linked to Fedora's `libamdhip64` and HSA runtime, and `build-alicevision.sh`'s own check finds it. Step 4v's CMake
+lines link `/usr/lib64/libamdhip64.so`, where fc8d85d's stop at `'/usr/lib/libamdhip64.so' ... missing`. With
+`suitesparse-devel` and `flexiblas-devel` installed, fc8d85d's `build-deps.sh` gives a Ceres linked to `libcholmod` and
+`libflexiblas`; the new one gives `CERES_NO_SUITESPARSE` and `CERES_NO_LAPACK` and links neither. AliceVision itself
+was not built there: the container has neither the full dependency build nor a GPU. The pairing fix was checked on
+the WSL box with stand-in binaries: paired by relative paths, fc8d85d's wrapper run from another folder fails with
+"No such file or directory", and the new one runs the bundle's binary.
+
+The user's own runs on that machine (R9700, PCIe 4.0 x4, ROCm 7.2.2 from Fedora), rebased onto fc8d85d with their
+symlink tree and local patches: the ten-minute check passes (every view at least 96.2 % within 1 %), and full
+Photogrammetry runs with GPU SIFT on south-building, gerrard-hall and monstree succeed at every node, with every view
+posed. monstree gives 91,335 landmarks, RMSE 1.32 and 2,355,231 faces, against docs/14's 91,475-91,503, 1.312-1.315
+and about 2.35 M (their template is their own, GPU SIFT with Fast Ransac). Their per-node table is in the issue.
 
 ## Result (2026-09-03)
 

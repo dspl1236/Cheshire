@@ -7789,7 +7789,9 @@ CheshireDepthMapCache& cheshireDepthMaps() { static CheshireDepthMapCache c; ret
                + "        if (WIN32)" + NL
                + "            target_link_libraries(aliceVision_feature PRIVATE \"$ENV{ROCM_PATH}/lib/amdhip64.lib\")" + NL
                + "        else()" + NL
-               + "            target_link_libraries(aliceVision_feature PRIVATE \"$ENV{ROCM_PATH}/lib/libamdhip64.so\")" + NL
+               + "            # lib64 for a distribution's ROCm in /usr (Fedora, issue #9)" + NL
+               + "            find_library(CHESHIRE_AMDHIP64 amdhip64 PATHS \"$ENV{ROCM_PATH}/lib\" \"$ENV{ROCM_PATH}/lib64\" NO_DEFAULT_PATH REQUIRED)" + NL
+               + "            target_link_libraries(aliceVision_feature PRIVATE \"${CHESHIRE_AMDHIP64}\")" + NL
                + "        endif()" + NL
                + "    endif()" + NL)
         t = t.replace(old, new, 1)

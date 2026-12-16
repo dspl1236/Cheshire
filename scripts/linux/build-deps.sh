@@ -26,6 +26,12 @@ grep -q "include cstdint" "$ASSIMP_CMAKE" || sed -i 's|            -DASSIMP_BUIL
 CERES_CMAKE="$AV_DEV/src/cmake/deps/ceres.cmake"
 grep -q "USE_CUDA" "$CERES_CMAKE" || sed -i 's|            -DMINIGLOG=ON|            -DMINIGLOG=ON\n            -DUSE_CUDA:BOOL=OFF|' "$CERES_CMAKE"
 grep -q "USE_CUDA:BOOL=OFF" "$CERES_CMAKE" || { echo "could not pin USE_CUDA=OFF in $CERES_CMAKE" >&2; exit 1; }
+# ...and without SuiteSparse or LAPACK, as every shipped Linux Ceres (CERES_NO_SUITESPARSE, CERES_NO_LAPACK; sparse
+# solves through Eigen). AV_BUILD_SUITESPARSE/LAPACK=OFF below only stop the superbuild building its own; ceres.cmake
+# still asks Ceres for both, so Ceres took the system's wherever their devel packages were installed. On Fedora that
+# put FlexiBLAS in the bundle, which cannot find its backends from there, and every node aborted at startup (issue #9).
+sed -i 's|-DSUITESPARSE:BOOL=$<IF:$<PLATFORM_ID:Darwin>,OFF,ON>|-DSUITESPARSE:BOOL=OFF|; s|-DLAPACK:BOOL=ON|-DLAPACK:BOOL=OFF|' "$CERES_CMAKE"
+grep -q "SUITESPARSE:BOOL=OFF" "$CERES_CMAKE" && grep -q "LAPACK:BOOL=OFF" "$CERES_CMAKE" || { echo "could not pin SuiteSparse and LAPACK off in $CERES_CMAKE" >&2; exit 1; }
 # zlib from its GitHub release: zlib.net serves only the latest release at its top level and moved 1.3.2 away, so the
 # superbuild's URL answers 404 (issue #9, 2026-12-12). The same tarball (the hash is unchanged); upstream made the same
 # change in alicevision/AliceVision#2262.

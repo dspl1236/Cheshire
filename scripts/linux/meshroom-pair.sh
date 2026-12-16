@@ -46,6 +46,10 @@ MESHROOM="${1:?Meshroom directory (e.g. ~/apps/Meshroom-2023.3.0)}"
 # If you restructure the wrapper or the bundle layout, say so in the same commit.
 BIN="$MESHROOM/aliceVision/bin"
 [ -d "$BIN" ] || { echo "$BIN not found: is $MESHROOM a Meshroom 2023.3 or 2025.1 Linux bundle?"; exit 1; }
+# Both directories are written into the wrappers, and Meshroom runs a node from its cache folder, so a relative
+# path given here pointed nowhere once a node ran (issue #9); the bundle is made absolute the same way below.
+# Logical pwd keeps a symlinked path as given. meshroom-pair.cmd has always resolved its own.
+MESHROOM=$(cd "$MESHROOM" && pwd); BIN="$MESHROOM/aliceVision/bin"
 
 # Meshroom 2025.1 and later (0.3.9): the "Photogrammetry Fast Ransac" and "Photogrammetry Draft Fast Ransac"
 # pipeline templates. 2025.1 raised FeatureMatching's maxIteration (2048 in 2023.3) and StructureFromMotion's
@@ -192,6 +196,7 @@ BUNDLE="${2:-$HOME/apps/cheshire/bundle}"
 CHECK_ONLY=0
 [ "${3:-}" = "--check" ] && CHECK_ONLY=1
 [ -x "$BUNDLE/bin/aliceVision_depthMapEstimation" ] || { echo "no aliceVision_depthMapEstimation in $BUNDLE/bin"; exit 1; }
+BUNDLE=$(cd "$BUNDLE" && pwd)
 # A CUDA bundle carries its CUDA runtime (lib/libcudart.so.*), which an HIP bundle never does. Each
 # wrapper records which this one is, so that auto runs the bundle when it matches the card.
 if compgen -G "$BUNDLE/lib/libcudart.so*" >/dev/null; then

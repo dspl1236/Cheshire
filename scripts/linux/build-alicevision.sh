@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cheshire Linux: build AliceVision with the HIP depth-map backend against the superbuild
-# dependencies (scripts/linux/build-deps.sh) and ROCm in /opt/rocm.
+# dependencies (scripts/linux/build-deps.sh) and ROCm in /opt/rocm (ROCM_PATH=/usr for a distribution's ROCm, Fedora's).
 # Usage: scripts/linux/build-alicevision.sh [configure|build|install|bundle] [gfx list]
 #   gfx list default (0.4.4): one generic code object for each family that can still gain chips - gfx10-3-generic
 #   (RDNA2: gfx1030-1036, the APUs included), gfx11-generic (RDNA3: gfx1100-1103, gfx1150-1153), gfx12-generic (RDNA4)
@@ -18,6 +18,7 @@ ROCM="${ROCM_PATH:-/opt/rocm}"
 # exported because apply_hip_patch.py's GPU SIFT step reads $ENV{ROCM_PATH} from CMake to put
 # ROCm's headers and runtime on aliceVision_feature, which the popsift describer needs.
 export ROCM_PATH="$ROCM"
+source "$ROOT/scripts/linux/rocm-clang.sh"
 AV_DEPS="${AV_DEPS:-/opt/AliceVision_deps}"
 AV_BUILD="${AV_BUILD:-$HOME/av-hip-build}"
 AV_INSTALL="${AV_INSTALL:-/opt/AliceVision_hip}"
@@ -73,8 +74,8 @@ cmake "$AV_DEV" -G Ninja \
   -DCMAKE_PREFIX_PATH="$AV_DEPS;$ROCM" \
   -DCMAKE_INSTALL_PREFIX="$AV_INSTALL" -DCMAKE_INSTALL_LIBDIR=lib \
   -DALICEVISION_BUNDLE_PREFIX="$AV_BUNDLE" \
-  "-DALICEVISION_BUNDLE_SEARCH_LIBS_PATHS=$POPSIFT_INSTALL/lib;$AV_DEPS/lib;$ROCM/lib;$ROCM/lib/llvm/lib" \
-  -DCMAKE_HIP_COMPILER="$ROCM/lib/llvm/bin/clang++" \
+  "-DALICEVISION_BUNDLE_SEARCH_LIBS_PATHS=$POPSIFT_INSTALL/lib;$AV_DEPS/lib;$ROCM/lib;$HIP_LLVM_LIB" \
+  -DCMAKE_HIP_COMPILER="$HIP_CLANG" \
   -DCMAKE_HIP_ARCHITECTURES="$ARCHS" \
   -DALICEVISION_USE_CUDA=OFF -DALICEVISION_USE_HIP=ON -DALICEVISION_USE_SYCL=OFF \
   -DALICEVISION_USE_POPSIFT=$CHESHIRE_POPSIFT "-DPopSift_DIR=$POPSIFT_INSTALL/lib/cmake/PopSift" \
