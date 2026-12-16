@@ -34,6 +34,19 @@ Write-Output "=== adding the CUDA runtime"
 Copy-Item "$cuda\cudart64_12.dll" $bin
 "  cudart64_12.dll"
 
+# USD's plugin registry (after 0.4.7), as scripts/package_windows.py adds it for the HIP packages: Meshroom 2026.1
+# passes the SfM between nodes as .usda files, which USD reads and writes only through the plugins its plugInfo.json
+# files register. vcpkg's applocal step copies the usd_*.dll into the build output but not that folder (vcpkg's
+# bin\usd, whose plugInfo.json files name their DLLs as ..\..\usd_<name>.dll), and without it every node that touched
+# a .usda exited at once with -1 (2026-12-16).
+if (Get-ChildItem $bin -Filter "usd_*.dll") {
+  $usdSrc = "D:\MMI\cheshire\tools\vcpkg-deps\x64-windows-release\installed\x64-windows-release\bin\usd"
+  if (-not (Test-Path "$usdSrc\plugInfo.json")) { throw "the package uses USD (usd_*.dll) but $usdSrc has no plugInfo.json" }
+  robocopy $usdSrc "$bin\usd" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "robocopy of USD's plugins failed ($LASTEXITCODE)" }
+  Write-Output ("=== USD plugins: {0} plugInfo.json from {1}" -f (Get-ChildItem "$bin\usd" -Recurse -Filter plugInfo.json).Count, $usdSrc)
+}
+
 # PopSIFT, taken from its own install tree rather than from the build output.
 #
 # There is a prebuilt popsift.dll in the vcpkg dependency tree

@@ -63,9 +63,10 @@ Linux binaries need a native-Linux AMD machine for a run-through.
 
 1. `scripts/linux/build-deps.sh` - AliceVision's own dependency superbuild
    (`ALICEVISION_BUILD_DEPENDENCIES=ON`), CUDA-free: no PopSift, CCTag, AprilTag, OpenCV,
-   ONNX Runtime, USD, PCL, E57, FFmpeg, Python bindings. Everything the node's default
+   ONNX Runtime, PCL, E57, FFmpeg, Python bindings. Everything the node's default
    `meshroom_batch` graph needs (features, matching, SfM, PrepareDenseScene, DepthMap,
    DepthMapFilter, Meshing, MeshFiltering, Texturing) is in. Install: `/opt/AliceVision_deps`.
+   USD is built too, after 0.4.7, for Meshroom 2026.1 (`CHESHIRE_USD=OFF` leaves it out); see "USD" below.
 2. `scripts/linux/build-alicevision.sh [configure|build|install|bundle] [gfx list]` -
    applies `scripts/apply_hip_patch.py`, configures with `ALICEVISION_USE_HIP=ON`,
    `CMAKE_HIP_COMPILER=/opt/rocm/lib/llvm/bin/clang++`, default targets
@@ -80,11 +81,38 @@ Linux binaries need a native-Linux AMD machine for a run-through.
 
 ## Notes
 
-* Background processes started from a `wsl -e bash -c` session die with the session;
-  start long builds with `setsid -f ... < /dev/null` or from a Windows-side background task.
+* Background processes started from a `wsl -e bash -c` session die with the session, and so did a build started
+  from a hidden Windows-side task (a `wsl.exe` that ended with "Hangup" eight minutes in, 2026-12-16). Start long builds
+  as a systemd unit inside WSL, which no `wsl.exe` session owns:
+  `systemd-run --unit=<name> --collect --setenv=HOME=/root /bin/bash <script>`.
 * `-fgpu-rdc` (relocatable device code) is expected to work on Linux; the unity device TU is
   still the default (`ALICEVISION_HIP_RDC=ON` switches).
 * The Boost.WinAPI define block in the patch is `if (WIN32)`-guarded and does nothing here.
+
+## USD (Meshroom 2026.1, 2026-12-16)
+
+Meshroom 2026.1's node descriptions pass the SfM between nodes as `.usda` files, so a build without USD stops at the
+first SfM node there ("AliceVision is built without USD support"). Builds through 0.4.7 had none on Linux; on Windows
+the vcpkg dependencies always had it, but the zips lacked USD's plugin folder and every node that touched a `.usda`
+exited with -1.
+
+* `build-deps.sh` builds USD 25.08 against the superbuild's own TBB and OpenSubdiv. The superbuild's `usd.cmake` and
+  `opensubdiv.cmake` do not pass the TBB location the other recipes get, and CMake searches `/usr` first, so with a
+  system TBB installed (Ubuntu's `libtbb-dev`, 2021.11) they took its headers while part of USD got the superbuild's
+  2022.1; `libusd_usdImaging` then referenced a `ComputeBoundMaterial` overload `libusd_usdShade` did not export, and the
+  link of `aliceVision_exportMeshUSD` failed. `build-deps.sh` adds the TBB location to both recipes.
+* `build-alicevision.sh` turns USD on when the deps have it (`pxrConfig.cmake` in the prefix), checks that `pxr_DIR` is
+  that prefix, and copies USD's plugin folder into the bundle as `lib/usd`: USD finds its `plugInfo.json` files in a
+  `usd` folder beside its libraries, and AliceVision's bundling copies it on Windows only.
+* Windows: `package_windows.py` and `windows/package-cuda.ps1` copy vcpkg's `bin/usd` into the package's `bin/usd`
+  (its `plugInfo.json` files name their DLLs as `../../usd_<name>.dll`), as Meshroom's own bundle has it.
+
+Checked with the 0.4.7 sources on mini6: Meshroom 2026.1's new SfM chain (`photogrammetry`) ran end to end on an
+RX 6750 XT (Linux) and an RX 9070 (Windows), and the same Linux bundle on Meshroom 2025.1 gave the 0.4.7 gate's depth
+maps (digest `4b7c87750141edc6`), landmarks and mesh. Four 2026.1 SfM nodes (RelativePoseEstimating,
+SfMBootStrapping, SfMExpanding, SfMTransform) pass `--randomSeed` (alicevision/AliceVision#2226), which these sources
+predate, so the pairing leaves them on Meshroom's binaries. The legacy chain (`photogrammetryLegacy`) fails on 2026.1
+with or without Cheshire: Meshroom never runs PrepareDenseScene there, and DepthMap finds no images.
 
 ## Fedora (issue #9, 2026-12-12)
 

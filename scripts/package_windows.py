@@ -41,6 +41,17 @@ while todo:
     for dep in imports(pe):
         if dep in have or dep not in search: continue
         dst = stage / 'bin' / search[dep].name; shutil.copy2(search[dep], dst); have.add(dep); copied.append(dep); todo.append(dst)
+# USD's plugin registry (after 0.4.7). Meshroom 2026.1 passes the SfM between nodes as .usda files, and USD reads and
+# writes those only through the file-format plugins that its plugInfo.json files register. The walk above copies the
+# usd_*.dll that a library imports, but not that data folder, which vcpkg keeps in bin/usd (each plugInfo.json names
+# its DLL as ../../usd_<name>.dll, so it must stay beside them, as in Meshroom's own aliceVision/bin/usd). Without it,
+# every node that touched a .usda exited at once with -1 on Windows (2026-12-16).
+if any(n.startswith('usd_') for n in have):
+    usd_src = vbin / 'usd'
+    if not (usd_src / 'plugInfo.json').exists():
+        sys.exit(f"the package uses USD (usd_*.dll) but {usd_src} has no plugInfo.json: USD's plugins cannot be bundled")
+    shutil.rmtree(stage / 'bin' / 'usd', ignore_errors=True); shutil.copytree(usd_src, stage / 'bin' / 'usd')
+    print(f"=== USD plugins: {sum(1 for _ in (stage / 'bin' / 'usd').rglob('plugInfo.json'))} plugInfo.json from {usd_src}")
 # HIP loads the code-object manager with LoadLibrary at runtime (same as libamd_comgr on Linux):
 # without it hipGetDeviceCount reports no GPU. Not in any import table, so copy it explicitly - but
 # copy only the ones actually named, not every amd_comgr*.dll in the toolchain. The HIP SDK 6.2 bin

@@ -50,6 +50,23 @@ if [ "$CHESHIRE_POPSIFT" = ON ] && [ ! -f "$POPSIFT_INSTALL/lib/cmake/PopSift/Po
   echo "set CHESHIRE_POPSIFT_INSTALL to a HIP PopSift install (scripts/linux/build-popsift.sh)" >&2
   exit 1
 fi
+# USD (after 0.4.7): Meshroom 2026.1 passes the SfM between nodes as .usda files, which a build without USD cannot read
+# or write. The deps carry it when build-deps.sh built them with USD (pxrConfig.cmake at the prefix's root, where the
+# superbuild's usd.cmake installs it). CHESHIRE_USD=ON|OFF decides; unset, it follows the deps, with a warning when
+# they have none. ON with deps that lack it is an error, not a quiet build without it.
+if [ -z "${CHESHIRE_USD:-}" ]; then
+  if [ -f "$AV_DEPS/pxrConfig.cmake" ]; then
+    CHESHIRE_USD=ON
+    echo "USD: found in $AV_DEPS, CHESHIRE_USD=ON"
+  else
+    CHESHIRE_USD=OFF
+    echo "WARNING: no USD in $AV_DEPS: building WITHOUT USD, which Meshroom 2026.1 needs (deps from build-deps.sh with CHESHIRE_USD=ON)" >&2
+  fi
+fi
+if [ "$CHESHIRE_USD" = ON ] && [ ! -f "$AV_DEPS/pxrConfig.cmake" ]; then
+  echo "CHESHIRE_USD=ON but there is no USD (pxrConfig.cmake) in $AV_DEPS" >&2
+  exit 1
+fi
 JOBS="${JOBS:-$(nproc)}"
 
 # The submodule working tree has Windows line endings, so a diff taken here would rewrite the
@@ -81,7 +98,7 @@ cmake "$AV_DEV" -G Ninja \
   -DALICEVISION_USE_POPSIFT=$CHESHIRE_POPSIFT "-DPopSift_DIR=$POPSIFT_INSTALL/lib/cmake/PopSift" \
   -DALICEVISION_USE_CCTAG=OFF -DALICEVISION_USE_APRILTAG=OFF \
   -DALICEVISION_USE_OPENCV=OFF -DALICEVISION_USE_ONNX=OFF -DALICEVISION_USE_ONNX_GPU=OFF \
-  -DALICEVISION_USE_USD=OFF -DALICEVISION_USE_ALEMBIC=ON -DALICEVISION_BUILD_LIDAR=OFF \
+  -DALICEVISION_USE_USD=$CHESHIRE_USD -DALICEVISION_USE_ALEMBIC=ON -DALICEVISION_BUILD_LIDAR=OFF \
   -DALICEVISION_BUILD_TESTS=OFF -DALICEVISION_BUILD_DOC=OFF -DALICEVISION_BUILD_SWIG_BINDING=OFF \
   -DMINIGLOG=ON -DTARGET_ARCHITECTURE=none -DUSE_SSE2=ON \
   ${CHESHIRE_CMAKE_EXTRA:-}
@@ -101,6 +118,11 @@ if [ "$CHESHIRE_POPSIFT" = ON ]; then
     *) echo "PopSift_DIR is '$got', not under $POPSIFT_INSTALL: a stale cache. Delete $AV_BUILD and reconfigure." >&2
        exit 1 ;;
   esac
+fi
+# The same for USD: the pxr AliceVision found must be the one in these deps.
+if [ "$CHESHIRE_USD" = ON ]; then
+  got=$(sed -n 's/^pxr_DIR:[A-Z]*=//p' CMakeCache.txt)
+  [ "$got" = "$AV_DEPS" ] || { echo "pxr_DIR is '$got', not $AV_DEPS: delete $AV_BUILD and reconfigure." >&2; exit 1; }
 fi
 [ "$STEP" = configure ] && exit 0
 cmake --build . --parallel "$JOBS"
@@ -148,5 +170,18 @@ if [ -n "$C" ] && [ -f "$C" ]; then
 else
   echo "no libamd_comgr under $ROCM/lib or $ROCM/lib64 - HIP would find no GPU; not bundling" >&2
   exit 1
+fi
+# USD finds its plugins (file formats, schemas, the asset resolver) from usd/plugInfo.json beside its own libraries, and
+# loads a plugin's library only when a stage needs it, so the bundler, which follows links, misses both. AliceVision's
+# MakeBundle copies the folder on Windows only (into bin, beside the DLLs). Here: the folder into lib/usd, and every
+# libusd_* it names, as the deps install them.
+if [ "$CHESHIRE_USD" = ON ]; then
+  [ -f "$AV_DEPS/lib/usd/plugInfo.json" ] || { echo "no $AV_DEPS/lib/usd/plugInfo.json: USD's plugins cannot be bundled" >&2; exit 1; }
+  rm -rf "$AV_BUNDLE/lib/usd" && cp -a "$AV_DEPS/lib/usd" "$AV_BUNDLE/lib/usd"
+  n=0
+  for f in "$AV_DEPS"/lib/libusd_*.so*; do
+    [ -e "$AV_BUNDLE/lib/$(basename "$f")" ] || { cp -a "$f" "$AV_BUNDLE/lib/"; n=$((n + 1)); }
+  done
+  echo "added USD's plugin folder ($(find "$AV_BUNDLE/lib/usd" -name plugInfo.json | wc -l) plugInfo.json) and $n libusd files the bundler had not taken"
 fi
 echo "BUNDLE -> $AV_BUNDLE"

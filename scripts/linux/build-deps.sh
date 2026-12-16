@@ -48,6 +48,20 @@ grep -q "yaml-cpp_CXX_FLAGS" "$OCIO_CMAKE" || { echo "could not add <cstdint> to
 GEOGRAM_CMAKE="$AV_DEV/src/cmake/deps/geogram.cmake"
 grep -q "std=gnu17" "$GEOGRAM_CMAKE" || sed -i 's|            -DGEOGRAM_WITH_LUA=OFF|            -DGEOGRAM_WITH_LUA=OFF\n            -DCMAKE_C_FLAGS=-std=gnu17|' "$GEOGRAM_CMAKE"
 grep -q "std=gnu17" "$GEOGRAM_CMAKE" || { echo "could not pin C17 for geogram in $GEOGRAM_CMAKE" >&2; exit 1; }
+# USD (after 0.4.7): Meshroom 2026.1's node descriptions pass the SfM between nodes as .usda files, so a build without it
+# stops at the first SfM node there ("AliceVision is built without USD support"). The superbuild builds USD (25.08)
+# against its own TBB and OpenSubdiv, both of which it already built. CHESHIRE_USD=OFF builds the deps as through 0.4.7.
+# ...but neither usd.cmake nor opensubdiv.cmake passes TBB_CMAKE_FLAGS (OpenCV, CCTag and AliceVision itself do), and
+# CMake searches /usr before the install prefix, so where the system has a TBB (Ubuntu's libtbb-dev, 2021.11) both took
+# its config and headers, while OpenSubdiv's include path gave part of USD the superbuild's 2022.1. USD puts TBB types in
+# exported signatures, so libusd_usdImaging (2022.1 headers) wanted a ComputeBoundMaterial that libusd_usdShade (2021.11)
+# did not export, and AliceVision's link of aliceVision_exportMeshUSD failed (2026-12-16).
+USD_CMAKE="$AV_DEV/src/cmake/deps/usd.cmake"
+grep -q "TBB_CMAKE_FLAGS" "$USD_CMAKE" || sed -i 's|            -DPXR_BUILD_GPU_SUPPORT=OFF|            -DPXR_BUILD_GPU_SUPPORT=OFF\n            ${TBB_CMAKE_FLAGS}|' "$USD_CMAKE"
+grep -q "TBB_CMAKE_FLAGS" "$USD_CMAKE" || { echo "could not point USD at the superbuild's TBB in $USD_CMAKE" >&2; exit 1; }
+OSD_CMAKE="$AV_DEV/src/cmake/deps/opensubdiv.cmake"
+grep -q "TBB_CMAKE_FLAGS" "$OSD_CMAKE" || sed -i 's|            -DNO_TBB=OFF|            -DNO_TBB=OFF\n            ${TBB_CMAKE_FLAGS}|' "$OSD_CMAKE"
+grep -q "TBB_CMAKE_FLAGS" "$OSD_CMAKE" || { echo "could not point OpenSubdiv at the superbuild's TBB in $OSD_CMAKE" >&2; exit 1; }
 mkdir -p "$AV_BUILD" "$AV_INSTALL/lib"
 ln -sfn lib "$AV_INSTALL/lib64"
 cd "$AV_BUILD"
@@ -61,7 +75,7 @@ cmake "$AV_DEV" \
   -DAV_BUILD_POPSIFT:BOOL=OFF \
   -DAV_BUILD_CCTAG:BOOL=OFF \
   -DAV_BUILD_APRILTAG:BOOL=OFF \
-  -DAV_BUILD_USD:BOOL=OFF \
+  -DAV_BUILD_USD:BOOL="${CHESHIRE_USD:-ON}" \
   -DAV_BUILD_PCL:BOOL=OFF \
   -DAV_BUILD_E57FORMAT:BOOL=OFF \
   -DAV_BUILD_OPENCV:BOOL=OFF \

@@ -214,7 +214,10 @@ fi
 compatible() {  # name  [option the wrapper drops]
   local name="$1" drop="${2:-}" own="$BIN/$1" mr ours missing required unknown
   [ -e "$BIN/$1.cuda" ] && own="$BIN/$1.cuda"   # once paired, Meshroom's own binary is <name>.cuda
-  mr=$(ALICEVISION_ROOT="$MESHROOM/aliceVision" LD_LIBRARY_PATH="$MESHROOM/aliceVision/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$own" --help 2>&1 || true)
+  # lib64: Meshroom 2026.1's AliceVision keeps its libraries there, and its binaries' RUNPATH is a literal
+  # "\$ORIGIN/../lib64" (escaped once too often), so they find nothing by themselves; without this every node
+  # reported "listed no options" and went unchecked.
+  mr=$(ALICEVISION_ROOT="$MESHROOM/aliceVision" LD_LIBRARY_PATH="$MESHROOM/aliceVision/lib:$MESHROOM/aliceVision/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$own" --help 2>&1 || true)
   ours=$(ALICEVISION_ROOT="$BUNDLE" LD_LIBRARY_PATH="$BUNDLE/lib" "$BUNDLE/bin/$1" --help 2>&1 || true)
   # The options the bundle's binary lists under its "Required parameters:" heading, up to the next heading, each at
   # the start of its line ("  --method arg", "  -i [ --input ] arg"). After 0.3.9: the bundle's sfmBootstrapping
