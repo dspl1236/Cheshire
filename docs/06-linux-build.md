@@ -124,6 +124,15 @@ with or without Cheshire: Meshroom never runs PrepareDenseScene there, and Depth
 
 ## Fedora (issue #9, 2026-12-12)
 
+On Fedora 45, a fresh clone at f908057 or later builds with `ROCM_PATH=/usr` and, on top of the usual build packages
+(patchelf among them, for the bundle step):
+
+```bash
+dnf install rocm-clang rocthrust-devel rocprim-devel
+```
+
+No symlink tree, `-I` flags or local changes are needed (third round, below).
+
 A user built from source on Fedora 45 (GCC 16.2, CMake 4.3, Fedora's ROCm 7.2 in `/usr`) for a Radeon AI PRO R9700
 and needed five fixes, all in the scripts since:
 
@@ -180,7 +189,15 @@ The user's own runs on that machine (R9700, PCIe 4.0 x4, ROCm 7.2.2 from Fedora)
 symlink tree and local patches: the ten-minute check passes (every view at least 96.2 % within 1 %), and full
 Photogrammetry runs with GPU SIFT on south-building, gerrard-hall and monstree succeed at every node, with every view
 posed. monstree gives 91,335 landmarks, RMSE 1.32 and 2,355,231 faces, against docs/14's 91,475-91,503, 1.312-1.315
-and about 2.35 M (their template is their own, GPU SIFT with Fast Ransac). Their per-node table is in the issue.
+and about 2.35 M (their template is their own, GPU SIFT with Fast Ransac). Their per-node table is in docs/04
+("Three standard sets on a Radeon AI PRO R9700").
+
+Third round (2026-12-17), on the user's machine: a fresh full build at f908057 with `ROCM_PATH=/usr`, no symlink tree
+and no local changes. The dependency superbuild, PopSIFT (`gfx1201`) and AliceVision built cleanly. `verify` passed:
+gfx1201 code objects in the depth-map and PopSIFT libraries, a Ceres with neither SuiteSparse nor LAPACK, and the five
+node binaries run with only the bundle's own libraries. The ten-minute check against that bundle gave the same numbers
+as their symlink-tree build (masks agree 1.000, lowest view 96.2 % within 1 %). With the dnf `rocthrust-devel` and
+`rocprim-devel`, PopSIFT compiled with no `-I`, as in the container; the `-I` had been for the unpacked debs.
 
 ## Result (2026-09-03)
 

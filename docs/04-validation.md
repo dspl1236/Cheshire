@@ -5729,3 +5729,29 @@ bytes, and the rest of the report is the same; only the sections' order differs.
 at 1 (`OMP_NUM_THREADS=1`, the log's "OpenMP will use 1 cores") give the same `sfm_log.html` byte for byte but its
 "elapsed time" line, on both sets, and a second pair on the engine bay the same again. Before 17c, 17b's two runs
 (the builds before and after it, which never reach 17b on these sets) had the sections in different orders.
+
+## Three standard sets on a Radeon AI PRO R9700, Fedora 45 (Sirjessem, 2026-12-15)
+
+Run and reported by Sirjessem in [issue #9](https://github.com/dspl1236/Cheshire/issues/9#issuecomment-7750169220),
+added here with their OK. The host: a Radeon AI PRO R9700 32 GB (gfx1201) on a PCIe 4.0 x4 link (7.2 GB/s each way),
+124 GB RAM, Fedora 45 with the distribution's ROCm 7.2.2. Full Photogrammetry runs with fresh caches on their own
+template (`photogrammetryGpuSiftFastRansac`: GPU SIFT with Fast Ransac), every AliceVision node on the Cheshire
+bundle. Every node
+finished `SUCCESS`, and no set dropped a view. The node columns are seconds.
+
+| dataset | wall | SfM views/poses | points | residual (px) | mesh faces | DepthMap | SfM | Meshing | Texturing | FeatExt (GPU) | FeatMatch |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| south-building (128 x 3072x2304) | **350.7 s** | 128/128 | 177,793 | 0.604 | 1,834,125 | 115.3 | 69.3 | 72.7 | 28.3 | 16.4 | 10.8 |
+| gerrard-hall (100 x 5616x3744) | **552.6 s** | 100/100 | 156,165 | 0.857 | 4,522,810 | 268.0 | 34.8 | 93.6 | 53.0 | 40.6 | 6.6 |
+| monstree (41 x 4032x3024) | **169.9 s** | 41/41 | 91,335 | 1.32 | 2,355,231 | 58.9 | 15.8 | 46.5 | 22.9 | 8.7 | 1.3 |
+
+- Cache sizes: 6.2, 13.6 and 3.9 GiB.
+- DepthMap ran with the planner's full VRAM budget (23.4 GB, images resident).
+- The card's x4 link makes the transfer-heavy stages cost more than they would on an x16 board, so compare times
+  with other cards with that in mind.
+- monstree agrees with our own 41-view runs in docs/14 (RX 9070 on Windows, RX 6750 XT on Linux): 91,475 to 91,503
+  landmarks, RMSE 1.312 to 1.315 and about 2.35 M faces, against 91,335, 1.32 and 2,355,231 here from a different
+  template, within a few tenths of a percent.
+- We have no numbers of our own for south-building or gerrard-hall: these are the first, and the first from an R9700.
+- The ten-minute check on the same card puts every view at least 96.2 % within 1 % (issue #9, docs/packages.md). A
+  fresh source build at f908057 with `ROCM_PATH=/usr` gave the same numbers (docs/06, Fedora).
