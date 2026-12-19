@@ -122,6 +122,18 @@ elif [ "$(stat -c %s "$cg")" -lt 50000000 ]; then
 else
   note ok "comgr: $(basename "$cg"), $(( $(stat -c %s "$cg") / 1048576 )) MB, a real file"
 fi
+# The sensor database must be the file scripts/sensordb.cmake pins. AliceVision 3.4.0 installs it only when the build asks
+# for it, and an install prefix keeps an older copy through later installs, so a prefix built before 3.4.0 still held one
+# while a clean build would have shipped none (2026-12-19). Checked by hash, as package_windows.py does.
+db="$B/share/aliceVision/cameraSensors.db"
+want=$(sed -n 's/.*CHESHIRE_SENSORDB_SHA256 *"\([0-9a-f]\{64\}\)".*/\1/p' "$(dirname "$0")/../sensordb.cmake")
+if [ ! -f "$db" ]; then
+  note FAIL "no share/aliceVision/cameraSensors.db (configure with -C scripts/sensordb.cmake, as build-alicevision.sh does)"
+elif [ -z "$want" ] || [ "$(sha256sum "$db" | cut -c1-64)" != "$want" ]; then
+  note FAIL "cameraSensors.db is not the sensordb file scripts/sensordb.cmake pins: build, install and bundle again"
+else
+  note ok "sensor database: the pinned sensordb file"
+fi
 
 [ "$fail" = 1 ] && { echo "=== not packing"; exit 1; }
 echo "=== packing -> $OUT"

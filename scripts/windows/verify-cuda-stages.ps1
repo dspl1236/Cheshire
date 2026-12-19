@@ -106,7 +106,8 @@ if ($src.Count -lt 2) {
     Skip "FeatureMatching (GPU matcher)" "no photos under $Photos"
 } else {
     $src | ForEach-Object { Copy-Item $_.FullName "$w\photos\" -Force }
-    # AliceVision 3.4.0 no longer installs cameraSensors.db (b4f4d28): without one the views take the default field of view
+    # AliceVision 3.4.0 installs cameraSensors.db only when the build asks (scripts/sensordb.cmake); a package built
+    # without it has none, and then the views take the default field of view
     $sensorDb = Join-Path $Package "share\aliceVision\cameraSensors.db"
     $sensorArgs = @()
     if (Test-Path $sensorDb) { $sensorArgs = @("--sensorDatabase", $sensorDb) }

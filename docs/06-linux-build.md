@@ -142,9 +142,16 @@ fixed by alicevision/AliceVision#2304 in PrepareDenseScene's node description). 
   USD 26.08, libjpeg-turbo 3.2), which Cheshire has not been built or tested with.
 * Windows: 3.4.0's CMake looks for LLVM's own `libomp.lib` and prints a WARNING when it finds none. That is expected:
   the build links the toolset's import library and ships LLVM's runtime under its name, as before.
-* `cameraSensors.db` is no longer installed (b4f4d28). Inside Meshroom, CameraInit gets Meshroom's own database through
-  `ALICEVISION_SENSOR_DB`, so pairing is unaffected; `verify-cuda-stages.ps1` passes `--sensorDatabase` only when the
-  file exists.
+* `cameraSensors.db` left AliceVision's tree for its own repository, alicevision/sensordb (alicevision/AliceVision#2269,
+  b4f4d28). 3.4.0 installs it only with `ALICEVISION_INSTALL_SENSORDB=ON`, which downloads it at build time from the
+  head of sensordb's `develop`. Every build script now loads `scripts/sensordb.cmake` (`cmake -C`), which turns the
+  option on and pins sensordb 6251bc2, the same bytes Meshroom 2026.1.0 ships; the four package scripts refuse a
+  package whose copy is missing or has another SHA-256. The install folders built before 3.4.0 still held an older copy
+  (an install never deletes files), so a package made from them would have carried one by chance, and one built into a
+  clean folder would have carried none. Inside Meshroom, CameraInit gets Meshroom's own database through
+  `ALICEVISION_SENSOR_DB` and is not a paired node, so pairing was never affected; the package's copy is what the
+  programs read when they run on their own. Upstream's `sensordb` target fetches the file on every build; offline, it
+  warns and keeps the copy it fetched before, and a first build with no network fails.
 * `apply_hip_patch.py`: 3c is gone (upstream quotes the bundle's search paths since a60c4a8), and 3e is new. 3.4.0's
   include cleanup (2472357) left `system/cpu.cpp` without the header that defines `__WINDOWS__`, so on Windows
   `get_total_cpus()` fell through to the fallback that returns 1, and every program that sizes OpenMP from it

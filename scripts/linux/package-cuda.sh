@@ -61,6 +61,17 @@ else
   (cd "$BUNDLE" && LD_LIBRARY_PATH="$PWD/lib" ldd bin/aliceVision_depthMapEstimation 2>/dev/null | grep "not found" | head -4 | sed 's/^/         /')
 fi
 
+# the sensor database scripts/sensordb.cmake pins, by hash (see scripts/linux/wsl-pack-bundle.sh)
+db="$BUNDLE/share/aliceVision/cameraSensors.db"
+want=$(sed -n 's/.*CHESHIRE_SENSORDB_SHA256 *"\([0-9a-f]\{64\}\)".*/\1/p' "$(dirname "$0")/../sensordb.cmake")
+if [ ! -f "$db" ]; then
+  note FAIL "no share/aliceVision/cameraSensors.db (configure with -C scripts/sensordb.cmake, as build-alicevision-cuda.sh does)"
+elif [ -z "$want" ] || [ "$(sha256sum "$db" | cut -c1-64)" != "$want" ]; then
+  note FAIL "cameraSensors.db is not the sensordb file scripts/sensordb.cmake pins: build, install and bundle again"
+else
+  note ok "sensor database: the pinned sensordb file"
+fi
+
 [ "$fail" -ne 0 ] && { echo; echo "not packaging: fix the FAILs above"; exit 1; }
 
 echo

@@ -139,10 +139,21 @@ Write-Output "=== no SuiteSparse GPL libraries in the package"
 
 # share/aliceVision carries the OCIO config and sensor database the binaries look for
 $share = "D:\MMI\cheshire\build\av-cuda-install\share"
-if (Test-Path $share) {
-  robocopy $share "$stage\share" /E /NFL /NDL /NJH /NJS /NP | Out-Null
-  Write-Output "=== added share/ (OCIO config, sensor database)"
-}
+if (-not (Test-Path $share)) { throw "no $share: run scripts\windows\build-alicevision-cuda.cmd install first" }
+robocopy $share "$stage\share" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy of share\ failed ($LASTEXITCODE)" }
+Write-Output "=== added share/ (OCIO config, sensor database)"
+# The sensor database must be the file scripts/sensordb.cmake pins. AliceVision 3.4.0 installs it only when the build
+# asks for it, and an install folder keeps an older copy through later installs, so a folder built before 3.4.0 still
+# held one while a clean build would have shipped none (2026-12-19). Same check as package_windows.py.
+$db = Join-Path $stage "share\aliceVision\cameraSensors.db"
+if (-not (Test-Path $db)) { throw "no share\aliceVision\cameraSensors.db: configure with -C scripts/sensordb.cmake (build-alicevision-cuda.cmd does) and install again" }
+$pin = Get-Content (Join-Path $PSScriptRoot "..\sensordb.cmake") -Raw
+if ($pin -notmatch 'CHESHIRE_SENSORDB_SHA256\s+"([0-9a-f]{64})"') { throw "no CHESHIRE_SENSORDB_SHA256 in scripts/sensordb.cmake" }
+$want = $Matches[1]
+$got = (Get-FileHash $db -Algorithm SHA256).Hash.ToLower()
+if ($got -ne $want) { throw "cameraSensors.db is not the sensordb file scripts/sensordb.cmake pins (sha256 $($got.Substring(0,16))..., want $($want.Substring(0,16))...): build and install again" }
+Write-Output "=== sensor database: the pinned sensordb file"
 
 $n = (Get-ChildItem $stage -Recurse -File).Count
 $mb = [math]::Round((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum/1MB,1)

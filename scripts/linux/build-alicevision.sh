@@ -90,6 +90,8 @@ cd "$AV_BUILD"
 # Ubuntu gives under /opt already.
 # The bundle's library search takes the PopSift install first: an older libpopsift.so left in $AV_DEPS/lib shadowed it
 # (0.4.4's first bundle shipped 15 chips' PopSIFT while the install had 21).
+# scripts/sensordb.cmake: AliceVision 3.4.0 installs cameraSensors.db only when asked, and downloads it then; the file
+# pins the sensordb commit.
 cmake "$AV_DEV" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$AV_DEPS;$ROCM" \
@@ -105,6 +107,7 @@ cmake "$AV_DEV" -G Ninja \
   -DALICEVISION_USE_USD=$CHESHIRE_USD -DALICEVISION_USE_ALEMBIC=ON -DALICEVISION_BUILD_LIDAR=OFF \
   -DALICEVISION_BUILD_TESTS=OFF -DALICEVISION_BUILD_DOC=OFF -DALICEVISION_BUILD_SWIG_BINDING=OFF \
   -DMINIGLOG=ON -DTARGET_ARCHITECTURE=none -DUSE_SSE2=ON \
+  -C "$ROOT/scripts/sensordb.cmake" \
   ${CHESHIRE_CMAKE_EXTRA:-}
 # Assert the cache took the PopSift we named, not one it found. A cache configured earlier for
 # the CUDA backend keeps PopSift_DIR=/opt/popsift-cuda, and find_package keeps it when the named

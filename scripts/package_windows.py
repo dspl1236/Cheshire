@@ -4,8 +4,28 @@ transitive DLL closure (vcpkg runtime + ROCm runtime) next to the executables, s
 any folder with only the AMD display driver installed.
 usage: package_windows.py <install dir> <vcpkg bin> <rocm bin> <llvm-objdump.exe> <out zip>"""
 import sys
-import os, shutil, subprocess, sys, zipfile
+import hashlib, os, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
+
+
+def check_sensor_db(stage: Path) -> None:
+    """Refuse a stage whose share/aliceVision/cameraSensors.db is missing or is not the file scripts/sensordb.cmake pins.
+
+    AliceVision 3.4.0 installs the database only when the build asks for it (ALICEVISION_INSTALL_SENSORDB). An install
+    folder keeps whatever an earlier install put there, so the folders built before 3.4.0 still held a copy while a build
+    into a clean folder would have shipped none (2026-12-19). Checked by hash, so the package carries the pinned commit's
+    file and not a leftover: the October copy in the Windows install was the same database with CRLF line endings."""
+    pin = (Path(__file__).parent / 'sensordb.cmake').read_text()
+    want = re.search(r'CHESHIRE_SENSORDB_SHA256\s+"([0-9a-f]{64})"', pin).group(1)
+    db = stage / 'share' / 'aliceVision' / 'cameraSensors.db'
+    if not db.exists():
+        sys.exit("no share/aliceVision/cameraSensors.db in the install: configure with -C scripts/sensordb.cmake "
+                 "(scripts/build-alicevision.cmd does) and build again")
+    got = hashlib.sha256(db.read_bytes()).hexdigest()
+    if got != want:
+        sys.exit(f"share/aliceVision/cameraSensors.db is not the sensordb file scripts/sensordb.cmake pins "
+                 f"(sha256 {got[:16]}..., want {want[:16]}...): build and install again, so the sensordb target replaces it")
+    print(f"=== sensor database: the pinned sensordb file ({db.stat().st_size} bytes)")
 
 
 def crlf_batch_files(root: Path) -> int:
@@ -27,6 +47,7 @@ def crlf_batch_files(root: Path) -> int:
     return n
 inst, vbin, rbin, objdump, outzip = map(Path, sys.argv[1:6])
 stage = outzip.with_suffix(''); shutil.rmtree(stage, ignore_errors=True); shutil.copytree(inst, stage)
+check_sensor_db(stage)
 search = {p.name.lower(): p for d in (vbin, rbin) for p in d.glob('*.dll')}
 have = {p.name.lower() for p in (stage / 'bin').glob('*.dll')}
 def imports(pe):

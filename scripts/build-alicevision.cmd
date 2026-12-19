@@ -64,6 +64,8 @@ rem first configured with, and a Build Tools update that removes that folder bre
 rem AliceVision 3.4.0 (0370b81) also looks for LLVM's own libomp.lib (vcpkg port llvm-openmp) and, finding none in
 rem these deps, warns that it links the toolset's runtime: expected. package_windows.py ships LLVM's build of that
 rem runtime under the toolset's name (third_party/llvm-openmp), so the package redistributes nothing it may not.
+rem scripts/sensordb.cmake: AliceVision 3.4.0 installs cameraSensors.db only when asked, and downloads it then; the
+rem file pins the sensordb commit.
 cmake -S "%R%/third_party/aliceVision" -B "%BLD%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
   "-DCMAKE_EXE_LINKER_FLAGS=%STLC%/stlcompat.lib" ^
   "-DOpenMP_libomp_LIBRARY=%VCToolsInstallDir:\=/%lib/x64/libomp.lib" ^
@@ -83,6 +85,7 @@ cmake -S "%R%/third_party/aliceVision" -B "%BLD%" -G Ninja -DCMAKE_BUILD_TYPE=Re
   -DALICEVISION_USE_OPENCV=OFF -DALICEVISION_USE_APRILTAG=OFF -DALICEVISION_BUILD_TESTS=OFF ^
   -DALICEVISION_BUILD_DOC=OFF -DALICEVISION_USE_EMBREE=OFF ^
   -DLEMON_LIBRARY=LEMON::lemon ^
+  -C "%R%/scripts/sensordb.cmake" ^
   %CHESHIRE_CMAKE_EXTRA% ^
   || exit /b 1
 if "%STEP%"=="configure" exit /b 0
