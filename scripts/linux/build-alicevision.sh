@@ -101,7 +101,7 @@ cmake "$AV_DEV" -G Ninja \
   -DALICEVISION_USE_CUDA=OFF -DALICEVISION_USE_HIP=ON -DALICEVISION_USE_SYCL=OFF \
   -DALICEVISION_USE_POPSIFT=$CHESHIRE_POPSIFT "-DPopSift_DIR=$POPSIFT_INSTALL/lib/cmake/PopSift" \
   -DALICEVISION_USE_CCTAG=OFF -DALICEVISION_USE_APRILTAG=OFF \
-  -DALICEVISION_USE_OPENCV=OFF -DALICEVISION_USE_ONNX=OFF -DALICEVISION_USE_ONNX_GPU=OFF \
+  -DALICEVISION_USE_OPENCV=OFF -DALICEVISION_USE_ONNX=OFF -DALICEVISION_USE_ONNX_GPU=OFF -DALICEVISION_USE_EMBREE=OFF \
   -DALICEVISION_USE_USD=$CHESHIRE_USD -DALICEVISION_USE_ALEMBIC=ON -DALICEVISION_BUILD_LIDAR=OFF \
   -DALICEVISION_BUILD_TESTS=OFF -DALICEVISION_BUILD_DOC=OFF -DALICEVISION_BUILD_SWIG_BINDING=OFF \
   -DMINIGLOG=ON -DTARGET_ARCHITECTURE=none -DUSE_SSE2=ON \
@@ -177,8 +177,9 @@ else
 fi
 # USD finds its plugins (file formats, schemas, the asset resolver) from usd/plugInfo.json beside its own libraries, and
 # loads a plugin's library only when a stage needs it, so the bundler, which follows links, misses both. AliceVision's
-# MakeBundle copies the folder on Windows only (into bin, beside the DLLs). Here: the folder into lib/usd, and every
-# libusd_* it names, as the deps install them.
+# MakeBundle copied the folder on Windows only before 3.4.0 (#2256 copies it into lib on Linux too) and still misses the
+# plugin libraries. Here: the folder into lib/usd (again, harmlessly, on 3.4.0), and every libusd_* it names, as the
+# deps install them.
 if [ "$CHESHIRE_USD" = ON ]; then
   [ -f "$AV_DEPS/lib/usd/plugInfo.json" ] || { echo "no $AV_DEPS/lib/usd/plugInfo.json: USD's plugins cannot be bundled" >&2; exit 1; }
   rm -rf "$AV_BUNDLE/lib/usd" && cp -a "$AV_DEPS/lib/usd" "$AV_BUNDLE/lib/usd"

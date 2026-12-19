@@ -8,7 +8,7 @@
   <a href="https://github.com/dspl1236/Cheshire/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/dspl1236/Cheshire?color=d946ef"></a>
   <img alt="GPUs" src="https://img.shields.io/badge/GPUs-AMD%20HIP%20%7C%20NVIDIA%20CUDA-a855f7">
   <img alt="OS" src="https://img.shields.io/badge/OS-Windows%20%7C%20Linux-8b5cf6">
-  <img alt="Meshroom" src="https://img.shields.io/badge/Meshroom-2023.3%20%7C%202025.1-c084fc">
+  <img alt="Meshroom" src="https://img.shields.io/badge/Meshroom-2023.3%20%7C%202025.1%20%7C%202026.1-c084fc">
   <img alt="license" src="https://img.shields.io/badge/license-MPL--2.0-7c8aa0">
 </p>
 
@@ -51,7 +51,7 @@ The packages are on the [latest release](https://github.com/dspl1236/Cheshire/re
 | `cheshire-alicevision-hip-linux-x64-rocm7.2.tar.gz` | AMD on Linux | `amdgpu` and `/dev/kfd`; glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Mint 21 and later) |
 | `cheshire-alicevision-cuda-linux-x64-cuda12.9.tar.gz` | NVIDIA on Linux | the driver; glibc 2.35 or newer |
 
-Each one pairs into an existing Meshroom 2023.3 or 2025.1 install: one script swaps in Cheshire's
+Each one pairs into an existing Meshroom 2023.3, 2025.1 or 2026.1 install: one script swaps in Cheshire's
 binaries for the nodes below, keeps Meshroom's own beside them, and picks per run by the card present.
 Every package in detail, the pairing, and which GPU targets have run: [docs/packages.md](docs/packages.md).
 What changed in each release: [docs/releases](docs/releases/README.md).
@@ -69,7 +69,7 @@ What changed in each release: [docs/releases](docs/releases/README.md).
 | PrepareDenseScene | CPU | every core; on four-thread hosts the undistortion on the GPU |
 | StructureFromMotion | CPU (Ceres) | **Grin**, Cheshire's own bundle-adjustment solver, with the large solves on the GPU |
 | ImageMatching | CPU | opt-in pairing by GPS radius, for drone surveys |
-| the new SfM pipeline's eight nodes (Meshroom 2025.1's Photogrammetry Experimental) | CPU (Ceres) | the SfM work above, ported to them |
+| the new SfM pipeline's eight nodes (Meshroom 2025.1's Photogrammetry Experimental, 2026.1's Photogrammetry) | CPU (Ceres) | the SfM work above, ported to them |
 | MeshFiltering | CPU | stays on the CPU |
 
 The GPU code is CUDA source compiled for HIP through a compat header, so the same stages build as CUDA

@@ -758,8 +758,9 @@ The solver covers the problems incremental SfM builds most:
   i.e. no rig, no mesh point.
 - **Loss:** Huber (4 px) optionally scaled per observation (`ScaledLoss`, `observation.getWeight()`).
 - **Parameter blocks:** intrinsics (with AliceVision's `IntrinsicsManifold`), distortion, pose
-  (6 doubles, with a `SubsetManifold` when part of it is constant) and landmark (3). Any block may be
-  constant.
+  (6 doubles, with a `SubsetManifold` when part of it is constant; from AliceVision 3.4.0 every refined
+  pose has `PoseCameraFrameManifold`, which the solver takes like any other manifold) and landmark (3).
+  Any block may be constant.
 - **Solvers:** both AliceVision configurations. `DENSE_SCHUR` up to 100 poses, or up to 20 cameras
   under the local strategy. `SPARSE_SCHUR` above that, which in Cheshire's GPL-free Ceres is
   `EIGEN_SPARSE`: Eigen's `SimplicialLDLT`, after Ceres' own block AMD of the camera blocks.

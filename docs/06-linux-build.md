@@ -121,6 +121,37 @@ maps (digest `4b7c87750141edc6`), landmarks and mesh. Four 2026.1 SfM nodes (Rel
 SfMBootStrapping, SfMExpanding, SfMTransform) pass `--randomSeed` (alicevision/AliceVision#2226), which these sources
 predate, so the pairing leaves them on Meshroom's binaries. The legacy chain (`photogrammetryLegacy`) fails on 2026.1
 with or without Cheshire: Meshroom never runs PrepareDenseScene there, and DepthMap finds no images.
+Both changed with the move to AliceVision 3.4.0, below.
+
+## AliceVision 3.4.0 (Meshroom 2026.1, 2026-12-18)
+
+After 0.4.7 the AliceVision submodule moved from f2447d4 (2026-10-06) to v3.4.0 (5aa615b, 2026-12-18), the version
+Meshroom 2026.1 ships. Its SfM nodes take `--randomSeed` (alicevision/AliceVision#2226), so all seventeen paired nodes
+run on Cheshire in 2026.1 too. The same tag carries the fix for 2026.1's legacy chain (alicevision/Meshroom#3336,
+fixed by alicevision/AliceVision#2304 in PrepareDenseScene's node description). The first 2026.1.0 pre-release
+(2026-12-14, 5934348) predates it; Meshroom re-published 2026.1.0 on 2026-12-18 (1aabbbb), built on AliceVision 3.4.0 at
+5aa615b, the same commit as this submodule. What changed for the build:
+
+* `build-deps.sh`: 3.4.0's superbuild takes Ceres 2.3, whose options are `WITH_*`; the old CUDA pin now applies only to
+  an older recipe. Embree and WebP are new there and on by default; both are pinned off (no AliceVision program here
+  uses Embree, and OpenImageIO was always built here without WebP). Every build script also passes
+  `-DALICEVISION_USE_EMBREE=OFF`, so the `bundle` target cannot ship it.
+* The existing dependency builds were kept: Linux `/opt/AliceVision_deps_usd` (Ceres 2.2, Eigen 3.4.0,
+  OpenImageIO 3.0.17, USD 25.08) and Windows vcpkg (Eigen 3.4.1, OpenImageIO 3.0.9.1, USD 26.5); 3.4.0's minimums are
+  unchanged. A fresh superbuild now fetches what upstream's CI moved to (Eigen 5.0.1, OpenImageIO 3.1, Boost 1.92,
+  USD 26.08, libjpeg-turbo 3.2), which Cheshire has not been built or tested with.
+* Windows: 3.4.0's CMake looks for LLVM's own `libomp.lib` and prints a WARNING when it finds none. That is expected:
+  the build links the toolset's import library and ships LLVM's runtime under its name, as before.
+* `cameraSensors.db` is no longer installed (b4f4d28). Inside Meshroom, CameraInit gets Meshroom's own database through
+  `ALICEVISION_SENSOR_DB`, so pairing is unaffected; `verify-cuda-stages.ps1` passes `--sensorDatabase` only when the
+  file exists.
+* `apply_hip_patch.py`: 3c is gone (upstream quotes the bundle's search paths since a60c4a8), and 3e is new. 3.4.0's
+  include cleanup (2472357) left `system/cpu.cpp` without the header that defines `__WINDOWS__`, so on Windows
+  `get_total_cpus()` fell through to the fallback that returns 1, and every program that sizes OpenMP from it
+  (`omp_set_num_threads(hwc.getMaxThreads())`: sfmExpanding, incrementalSfM, relativePoseEstimating, tracksBuilding,
+  texturing and more) ran on one thread. The log says `Detected core count: 1` above `OpenMP will use 12 cores`, which
+  prints first. Stock Meshroom 2026.1.0 for Windows does the same. Linux is not affected. Found by the gate: SfMExpanding's
+  threaded filters (10d) and NACRANSAC batches (9b) saw one core and stood down, so their markers were missing.
 
 ## Fedora (issue #9, 2026-12-12)
 

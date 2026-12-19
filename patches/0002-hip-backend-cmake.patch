@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index d5b0281..1a0e076 100644
+index e9847a9..17d968b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -124,6 +124,12 @@ if (ALICEVISION_INSTALL_MESHROOM_PLUGIN)
+@@ -126,6 +126,12 @@ if (ALICEVISION_INSTALL_MESHROOM_PLUGIN)
      )
  endif()
  
@@ -12,27 +12,11 @@ index d5b0281..1a0e076 100644
 +    DESTINATION ${CMAKE_INSTALL_DATADIR}/cheshire
 +)
 +
- # Bundle target (see src/cmake/MakeBundle.cmake)
- # Note: require that the install rule has been executed
- # Include VCPKG installed dir for runtime dependencies lookup
-@@ -158,12 +164,13 @@ if(CMAKE_PREFIX_PATH)
+ if (ALICEVISION_INSTALL_VOCTREE)
+     include(src/cmake/VocTree.cmake)
  endif()
- 
- add_custom_target(bundle
--    ${CMAKE_COMMAND}
-+    COMMAND ${CMAKE_COMMAND}
-     -DBUNDLE_INSTALL_PREFIX=${ALICEVISION_BUNDLE_PREFIX}
-     -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
--    -DBUNDLE_LIBS_PATHS=${BUNDLE_LIBS_PATHS}
-+    "-DBUNDLE_LIBS_PATHS=${BUNDLE_LIBS_PATHS}"
-     -DCMAKE_INSTALL_LIBDIR=${CMAKE_INSTALL_LIBDIR}
-     -P ${CMAKE_CURRENT_SOURCE_DIR}/src/cmake/MakeBundle.cmake
-+    VERBATIM
- )
- 
- set_target_properties(bundle PROPERTIES FOLDER Packaging)
 diff --git a/meshroom/aliceVision/DepthMap.py b/meshroom/aliceVision/DepthMap.py
-index 5d97aa1..4cccd95 100644
+index e97d676..e00d9ee 100644
 --- a/meshroom/aliceVision/DepthMap.py
 +++ b/meshroom/aliceVision/DepthMap.py
 @@ -20,7 +20,7 @@ Use a downscale factor of one (full-resolution) only if the quality of the input
@@ -43,12 +27,12 @@ index 5d97aa1..4cccd95 100644
 +    parallelization = desc.Parallelization(blockSize=48)  # cheshire: 12 upstream; a chunk is a process with a cold cache
      commandLineRange = "--rangeStart {rangeStart} --rangeSize {rangeBlockSize}"
  
-     category = "Dense Reconstruction"
+     category = "Depth & Normals/Multi-View Stereo"
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 7042ac2..f9c7b62 100644
+index 4c7b9ab..a20e34a 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -77,6 +77,8 @@ else()
+@@ -79,6 +79,8 @@ else()
      trilean_option(ALICEVISION_USE_CUDA "Enable CUDA" ON)
  endif()
  trilean_option(ALICEVISION_USE_SYCL "Enable SYCL" AUTO)
@@ -57,7 +41,7 @@ index 7042ac2..f9c7b62 100644
  option(ALICEVISION_DEPTHMAP_BACKEND "Compile DepthMap component with support for CUDA or SYCL or both" AUTO)
  trilean_option(ALICEVISION_USE_OPENCV "Enable use of OpenCV algorithms" OFF)
  trilean_option(ALICEVISION_USE_OPENCV_CONTRIB "Enable use of OpenCV algorithms from extra modules" AUTO)
-@@ -147,7 +149,7 @@ if (ALICEVISION_USE_RPATH)
+@@ -148,7 +150,7 @@ if (ALICEVISION_USE_RPATH)
              "@executable_path/../Frameworks"
          )
      elseif (UNIX)
@@ -66,27 +50,21 @@ index 7042ac2..f9c7b62 100644
      endif()
  endif()
  
-@@ -743,10 +745,19 @@ endif()
+@@ -742,7 +744,12 @@ if (NOT ALICEVISION_USE_CUDA STREQUAL "OFF")
  
- if (ALICEVISION_HAVE_CUDA)
+         # Must be set before enable_language(CUDA), which otherwise initializes it
+         # to the nvcc default arch. Override with -DCMAKE_CUDA_ARCHITECTURES=...
+-        set(CMAKE_CUDA_ARCHITECTURES "all-major" CACHE STRING "CUDA architectures used to build AliceVision")
++        # cheshire (step 5b): CHESHIRE_CUDA_ARCHS picks the architecture list (e.g. 61 for Pascal)
++        if (DEFINED ENV{CHESHIRE_CUDA_ARCHS})
++            set(CMAKE_CUDA_ARCHITECTURES "$ENV{CHESHIRE_CUDA_ARCHS}" CACHE STRING "CUDA architectures used to build AliceVision" FORCE)
++        else()
++            set(CMAKE_CUDA_ARCHITECTURES "all-major" CACHE STRING "CUDA architectures used to build AliceVision")
++        endif()
+         enable_language(CUDA)
+         find_package(CUDAToolkit 11.0 QUIET)
  
-+    # cheshire: CHESHIRE_CUDA_ARCHS overrides the architecture list (e.g. 61 for
-+    # Pascal). Upstream FORCEs all-major, so -D on the command line cannot win.
-+    if (DEFINED ENV{CHESHIRE_CUDA_ARCHS})
-+        set(CMAKE_CUDA_ARCHITECTURES
-+            "$ENV{CHESHIRE_CUDA_ARCHS}"
-+            CACHE STRING "CUDA architectures used to build AliceVision" FORCE
-+        )
-+    else()
-     set(CMAKE_CUDA_ARCHITECTURES
-         "all-major"
-         CACHE STRING "CUDA architectures used to build AliceVision" FORCE
-     )
-+    endif()
- 
-     # default stream legacy implies that the 0 stream synchronizes all streams
-     add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:--default-stream=legacy>)
-@@ -786,6 +797,51 @@ if (ALICEVISION_HAVE_CUDA)
+@@ -799,6 +806,51 @@ if (ALICEVISION_HAVE_CUDA)
      endif()
  endif()
  
@@ -139,7 +117,7 @@ index 7042ac2..f9c7b62 100644
  # SYCL/AdaptiveCpp
  # ==============================================================================
 diff --git a/src/aliceVision/camera/cameraUndistortImage.hpp b/src/aliceVision/camera/cameraUndistortImage.hpp
-index ef0d52f..6960f60 100644
+index 885639d..6e40e95 100644
 --- a/src/aliceVision/camera/cameraUndistortImage.hpp
 +++ b/src/aliceVision/camera/cameraUndistortImage.hpp
 @@ -6,6 +6,7 @@
@@ -148,9 +126,9 @@ index ef0d52f..6960f60 100644
  #pragma once
 +#include <aliceVision/depthMap/cuda/hip/cheshire/env.h>  // cheshire (step 6q): CHESHIRE_* switches
  
- #include <aliceVision/config.hpp>
- #include <aliceVision/system/Logger.hpp>
-@@ -17,6 +18,147 @@
+ #include <aliceVision/image/Image.hpp>
+ #include <aliceVision/image/Sampler.hpp>
+@@ -15,6 +16,148 @@
  #include <aliceVision/camera/Pinhole.hpp>
  #include <aliceVision/camera/Undistortion.hpp>
  #include <aliceVision/image/io.hpp>
@@ -159,6 +137,7 @@ index ef0d52f..6960f60 100644
 +#include <cstring>  // cheshire
 +#include <limits>  // cheshire
 +#include <type_traits>  // cheshire
++#include <aliceVision/system/Logger.hpp>  // the helper logs; 3.4.0 (2472357) dropped this header's own include
 +#include <memory>
 +#include <mutex>
 +#include <vector>
@@ -296,9 +275,9 @@ index ef0d52f..6960f60 100644
 +}  // namespace camera
 +}  // namespace aliceVision
  
- #include <memory>
- 
-@@ -120,6 +262,31 @@ void UndistortImage(const image::Image<T>& imageIn,
+ namespace aliceVision {
+ namespace camera {
+@@ -116,6 +259,31 @@ void UndistortImage(const image::Image<T>& imageIn,
      image_ud.resize(widthRoi, heightRoi, true, fillcolor);
      const image::Sampler2d<image::SamplerLinear> sampler;
  
@@ -330,7 +309,7 @@ index ef0d52f..6960f60 100644
  #pragma omp parallel for
      for (int y = 0; y < heightRoi; ++y)
      {
-@@ -127,7 +294,8 @@ void UndistortImage(const image::Image<T>& imageIn,
+@@ -123,7 +291,8 @@ void UndistortImage(const image::Image<T>& imageIn,
          {
              const Vec2 undisto_pix(x + xOffset, y + yOffset);
              // compute coordinates with distortion
@@ -340,7 +319,7 @@ index ef0d52f..6960f60 100644
  
              // pick pixel if it is in the image domain
              if (imageIn.contains(disto_pix(1), disto_pix(0)))
-@@ -136,6 +304,11 @@ void UndistortImage(const image::Image<T>& imageIn,
+@@ -132,6 +301,11 @@ void UndistortImage(const image::Image<T>& imageIn,
              }
          }
      }
@@ -412,7 +391,7 @@ index 6ead556..eabd2d9 100644
      #define CUDA_HOST __host__
  #else
 diff --git a/src/aliceVision/depthMap/CMakeLists.txt b/src/aliceVision/depthMap/CMakeLists.txt
-index 25b80d4..84dba54 100644
+index 60ab777..cab5199 100644
 --- a/src/aliceVision/depthMap/CMakeLists.txt
 +++ b/src/aliceVision/depthMap/CMakeLists.txt
 @@ -113,6 +113,33 @@ set(depthMap_cuda_files_sources
@@ -456,10 +435,10 @@ index 25b80d4..84dba54 100644
 -        CUDA::cudart
 +        ${ALICEVISION_CUDA_LIBRARIES}   # CUDA::cudart, or hip::host on a HIP build
      PRIVATE_LINKS
-         aliceVision_gpu
          aliceVision_sfmData
+         aliceVision_sfmDataIO
 diff --git a/src/aliceVision/depthMap/DepthMapEstimator.cpp b/src/aliceVision/depthMap/DepthMapEstimator.cpp
-index 187e8f5..7d6071d 100644
+index 2948f24..90987dd 100644
 --- a/src/aliceVision/depthMap/DepthMapEstimator.cpp
 +++ b/src/aliceVision/depthMap/DepthMapEstimator.cpp
 @@ -4,7 +4,18 @@
@@ -703,7 +682,7 @@ index 187e8f5..7d6071d 100644
              }
              else
              {
-@@ -216,11 +388,235 @@ void DepthMapEstimator::getTilesList(const std::vector<int>& cams, std::vector<T
+@@ -216,10 +388,234 @@ void DepthMapEstimator::getTilesList(const std::vector<int>& cams, std::vector<T
                  t.refineTCams = tCams;
              }
  
@@ -820,12 +799,12 @@ index 187e8f5..7d6071d 100644
 +            std::lock_guard<std::mutex> lock(errorMutex);
 +            if (!error)
 +                error = std::current_exception();
-         }
-     }
++        }
++    }
 +    if (error)
 +        std::rethrow_exception(error);
- }
- 
++}
++
 +// cheshire (step 12c): CHESHIRE_DEPTHMAP_LOAD_PIPELINE (default on; HIP): a batch's load uploads each image of a group as
 +// soon as it is decoded, while the rest of the group decodes, where it uploaded the group after the whole group's decode.
 +// Announced once.
@@ -927,20 +906,19 @@ index 187e8f5..7d6071d 100644
 +            if (next < 0)
 +                break;  // a decode failed
 +            state[next] = 3;  // uploaded
-+        }
+         }
 +        deviceCache.addMipmapImage(cams[next], minDownscale, maxDownscale, ic, mp);
-+    }
+     }
 +    decodes.get();
 +    if (error)
 +        std::rethrow_exception(error);
 +    return decodeSeconds;
-+}
+ }
 +#endif
-+
+ 
  void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
  {
-     // set the device to use for GPU executions
-@@ -230,6 +626,15 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -234,6 +630,15 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
      // initialize RAM image cache
      // note: maybe move it as class member in order to share it across multiple GPUs
      mvsUtils::ImagesCache<image::Image<image::RGBAfColor>> ic(_mp, image::EImageColorSpace::LINEAR);
@@ -956,7 +934,7 @@ index 187e8f5..7d6071d 100644
  
      // build tile list order by R camera
      std::vector<Tile> tiles;
-@@ -268,6 +673,8 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -272,6 +677,8 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
  
      DeviceCache& deviceCache = DeviceCache::getInstance();
      deviceCache.build(nbMipmapImagesPerBatch, nbCamerasParamsPerBatch);
@@ -965,7 +943,7 @@ index 187e8f5..7d6071d 100644
  
      // build custom patch pattern in CUDA constant memory
      if (_sgmParams.useCustomPatchPattern || _refineParams.useCustomPatchPattern)
-@@ -295,11 +702,15 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -299,11 +706,15 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
                  refinePerStream.emplace_back(_mp, _tileParams, _refineParams, deviceStreamManager.getStream(i));
      }
  
@@ -984,7 +962,7 @@ index 187e8f5..7d6071d 100644
      {
          auto& depthSimMapTiles = depthSimMapTilePerCam.at(i);
          auto& depthMinMaxTiles = depthMinMaxTilePerCam.at(i);
-@@ -324,6 +735,47 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -328,6 +739,47 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
      const int minMipmapDownscale = std::min(_refineParams.scale, _sgmParams.scale);
      const int maxMipmapDownscale = std::max(_refineParams.scale, _sgmParams.scale) * std::pow(2, 6);  // we add 6 downscale levels
  
@@ -1032,7 +1010,7 @@ index 187e8f5..7d6071d 100644
      // compute each batch of R cameras
      for (int b = 0; b < nbBatches; ++b)
      {
-@@ -331,6 +783,113 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -335,6 +787,113 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
          const int firstTileIndex = b * nbTilesPerBatch;
          const int lastTileIndex = std::min((b + 1) * nbTilesPerBatch, static_cast<int>(tiles.size()));
  
@@ -1146,7 +1124,7 @@ index 187e8f5..7d6071d 100644
          // load tile R and corresponding T cameras in device cache
          for (int i = firstTileIndex; i < lastTileIndex; ++i)
          {
-@@ -371,11 +930,34 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -375,11 +934,34 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
          // wait for camera loading in device cache
          cudaDeviceSynchronize();
  
@@ -1182,7 +1160,7 @@ index 187e8f5..7d6071d 100644
              const int streamIndex = tile.id % nbStreams;
  
              // do not compute empty ROI
-@@ -399,6 +981,20 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -403,6 +985,20 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
              // compute the R camera depth list
              sgmDepthList.computeListRc();
  
@@ -1203,7 +1181,7 @@ index 187e8f5..7d6071d 100644
              // check number of depths
              if (sgmDepthList.getDepths().empty())  // no depth found
              {
-@@ -441,36 +1037,84 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
+@@ -445,36 +1041,84 @@ void DepthMapEstimator::compute(int cudaDeviceId, const std::vector<int>& cams)
                  // copy Sgm depth/similarity map from device to host
                  tileDepthSimMap_hmh.copyFrom(sgm.getDeviceDepthSimMap(), deviceStreamManager.getStream(streamIndex));
              }
@@ -1328,7 +1306,7 @@ index 25dfc8e..968a505 100644
  
  }  // namespace depthMap
 diff --git a/src/aliceVision/depthMap/Refine.cpp b/src/aliceVision/depthMap/Refine.cpp
-index 64f1f95..fc49fcf 100644
+index 26983ee..f17b8c1 100644
 --- a/src/aliceVision/depthMap/Refine.cpp
 +++ b/src/aliceVision/depthMap/Refine.cpp
 @@ -4,7 +4,15 @@
@@ -1345,9 +1323,9 @@ index 64f1f95..fc49fcf 100644
 +#define CHESHIRE_STAGE_SYNC(s)
 +#endif
  
- #include <aliceVision/alicevision_omp.hpp>
  #include <aliceVision/system/Logger.hpp>
-@@ -172,6 +180,8 @@ void Refine::refineRc(const Tile& tile,
+ #include <aliceVision/mvsData/Point2d.hpp>
+@@ -171,6 +179,8 @@ void Refine::refineRc(const Tile& tile,
      if (_refineParams.exportIntermediateNormalMaps)
          computeAndWriteNormalMap(tile, _optimizedDepthSimMap_dmp);
  
@@ -1356,7 +1334,7 @@ index 64f1f95..fc49fcf 100644
      ALICEVISION_LOG_INFO(tile << "Refine depth/sim map done.");
  }
  
-@@ -238,6 +248,8 @@ void Refine::refineAndFuseDepthSimMap(const Tile& tile)
+@@ -237,6 +247,8 @@ void Refine::refineAndFuseDepthSimMap(const Tile& tile)
      // compute sub-pixel sample using a sliding gaussian
      cuda_volumeRefineBestDepth(_refinedDepthSimMap_dmp, _sgmDepthPixSizeMap_dmp, _volumeRefineSim_dmp, _refineParams, downscaledRoi, _stream);
  
@@ -1365,7 +1343,7 @@ index 64f1f95..fc49fcf 100644
      ALICEVISION_LOG_INFO(tile << "Refine and fuse depth/sim map volume done.");
  }
  
-@@ -268,6 +280,8 @@ void Refine::optimizeDepthSimMap(const Tile& tile)
+@@ -267,6 +279,8 @@ void Refine::optimizeDepthSimMap(const Tile& tile)
                                              downscaledRoi,
                                              _stream);
  
@@ -1375,7 +1353,7 @@ index 64f1f95..fc49fcf 100644
  }
  
 diff --git a/src/aliceVision/depthMap/Sgm.cpp b/src/aliceVision/depthMap/Sgm.cpp
-index 0564791..c569f56 100644
+index 47d33fb..cba12a7 100644
 --- a/src/aliceVision/depthMap/Sgm.cpp
 +++ b/src/aliceVision/depthMap/Sgm.cpp
 @@ -4,7 +4,15 @@
@@ -1394,7 +1372,7 @@ index 0564791..c569f56 100644
  
  #include <aliceVision/system/Logger.hpp>
  #include <aliceVision/mvsUtils/fileIO.hpp>
-@@ -21,6 +29,25 @@
+@@ -20,6 +28,25 @@
  namespace aliceVision {
  namespace depthMap {
  
@@ -1420,7 +1398,7 @@ index 0564791..c569f56 100644
  Sgm::Sgm(const mvsUtils::MultiViewParams& mp,
           const mvsUtils::TileParams& tileParams,
           const depthMapCommon::SgmParams& sgmParams,
-@@ -76,7 +103,7 @@ Sgm::Sgm(const mvsUtils::MultiViewParams& mp,
+@@ -75,7 +102,7 @@ Sgm::Sgm(const mvsUtils::MultiViewParams& mp,
  
          _volumeSliceAccA_dmp.allocate(CudaSize<2>(maxTileSide, _sgmParams.maxDepths));
          _volumeSliceAccB_dmp.allocate(CudaSize<2>(maxTileSide, _sgmParams.maxDepths));
@@ -1429,17 +1407,24 @@ index 0564791..c569f56 100644
      }
  }
  
-@@ -125,12 +152,23 @@ void Sgm::sgmRc(const Tile& tile, const SgmDepthList& tileDepthList)
-     if (tile.sgmTCams.empty() || tileDepthList.getDepths().empty())
-         ALICEVISION_THROW_ERROR(tile << "Cannot compute Semi-Global Matching, no depths or no T cameras (viewId: " << viewId << ").");
+@@ -126,7 +153,15 @@ void Sgm::sgmRc(const Tile& tile, const SgmDepthList& tileDepthList)
  
-+    // cheshire (step 10j): the previous copy out of this buffer done before it is refilled (the host runs ahead)
-+    if (cheshireTileOverlap() && _cheshireDepthsCopied.recorded)
-+        CHECK_CUDA_RETURN_ERROR(cudaEventSynchronize(_cheshireDepthsCopied.event));
-+
+     // wait for the previous asynchronous copy of _depths_hmh on this stream (previous tile) to complete
+     // before overwriting the page-locked host buffer
+-    CHECK_CUDA_RETURN_ERROR(cudaStreamSynchronize(_stream));
++    // cheshire (step 10j): with the tiles overlapping (the host runs ahead) only that copy is waited for, on its event;
++    // the stream sync would wait for the previous tile's kernels too
++    if (cheshireTileOverlap())
++    {
++        if (_cheshireDepthsCopied.recorded)
++            CHECK_CUDA_RETURN_ERROR(cudaEventSynchronize(_cheshireDepthsCopied.event));
++    }
++    else
++        CHECK_CUDA_RETURN_ERROR(cudaStreamSynchronize(_stream));
+ 
      // copy rc depth data in page-locked host memory
      for (int i = 0; i < tileDepthList.getDepths().size(); ++i)
-         _depths_hmh(i, 0) = tileDepthList.getDepths()[i];
+@@ -134,6 +169,13 @@ void Sgm::sgmRc(const Tile& tile, const SgmDepthList& tileDepthList)
  
      // copy rc depth data in device memory
      _depths_dmp.copyFrom(_depths_hmh, _stream);
@@ -1453,7 +1438,7 @@ index 0564791..c569f56 100644
  
      // compute best sim and second best sim volumes
      computeSimilarityVolumes(tile, tileDepthList);
-@@ -184,6 +222,8 @@ void Sgm::sgmRc(const Tile& tile, const SgmDepthList& tileDepthList)
+@@ -187,6 +229,8 @@ void Sgm::sgmRc(const Tile& tile, const SgmDepthList& tileDepthList)
          }
      }
  
@@ -1462,7 +1447,7 @@ index 0564791..c569f56 100644
      ALICEVISION_LOG_INFO(tile << "SGM depth/thickness map done.");
  }
  
-@@ -197,6 +237,8 @@ void Sgm::smoothThicknessMap(const Tile& tile, const depthMapCommon::RefineParam
+@@ -200,6 +244,8 @@ void Sgm::smoothThicknessMap(const Tile& tile, const depthMapCommon::RefineParam
      // in-place result thickness map smoothing with adjacent pixels
      cuda_depthThicknessSmoothThickness(_depthThicknessMap_dmp, _sgmParams, refineParams, downscaledRoi, _stream);
  
@@ -1471,7 +1456,7 @@ index 0564791..c569f56 100644
      ALICEVISION_LOG_INFO(tile << "SGM Smooth thickness map done.");
  }
  
-@@ -269,6 +311,8 @@ void Sgm::computeSimilarityVolumes(const Tile& tile, const SgmDepthList& tileDep
+@@ -272,6 +318,8 @@ void Sgm::computeSimilarityVolumes(const Tile& tile, const SgmDepthList& tileDep
          cuda_volumeUpdateUninitializedSimilarity(_volumeBestSim_dmp, _volumeSecBestSim_dmp, _stream);
      }
  
@@ -1480,7 +1465,7 @@ index 0564791..c569f56 100644
      ALICEVISION_LOG_INFO(tile << "SGM Compute similarity volume done.");
  }
  
-@@ -294,6 +338,8 @@ void Sgm::optimizeSimilarityVolume(const Tile& tile, const SgmDepthList& tileDep
+@@ -297,6 +345,8 @@ void Sgm::optimizeSimilarityVolume(const Tile& tile, const SgmDepthList& tileDep
                          downscaledRoi,
                          _stream);
  
@@ -1489,7 +1474,7 @@ index 0564791..c569f56 100644
      ALICEVISION_LOG_INFO(tile << "SGM Optimizing volume done.");
  }
  
-@@ -321,6 +367,8 @@ void Sgm::retrieveBestDepth(const Tile& tile, const SgmDepthList& tileDepthList)
+@@ -324,6 +374,8 @@ void Sgm::retrieveBestDepth(const Tile& tile, const SgmDepthList& tileDepthList)
                                   downscaledRoi,
                                   _stream);
  
@@ -1499,10 +1484,10 @@ index 0564791..c569f56 100644
  }
  
 diff --git a/src/aliceVision/depthMap/Sgm.hpp b/src/aliceVision/depthMap/Sgm.hpp
-index 83552da..ff4f28d 100644
+index dd62d94..05c6dcf 100644
 --- a/src/aliceVision/depthMap/Sgm.hpp
 +++ b/src/aliceVision/depthMap/Sgm.hpp
-@@ -147,6 +147,23 @@ class Sgm
+@@ -145,6 +145,23 @@ class Sgm
      CudaDeviceMemoryPitched<TSimAcc, 2> _volumeSliceAccB_dmp;   //< for optimization: volume accumulation slice B
      CudaDeviceMemoryPitched<TSimAcc, 2> _volumeAxisAcc_dmp;     //< for optimization: volume accumulation axis
      cudaStream_t _stream;                                       //< stream for gpu execution
@@ -1527,10 +1512,10 @@ index 83552da..ff4f28d 100644
  
  }  // namespace depthMap
 diff --git a/src/aliceVision/depthMap/SgmDepthList.cpp b/src/aliceVision/depthMap/SgmDepthList.cpp
-index b6f3069..1e7276b 100644
+index b9c7803..0a031b1 100644
 --- a/src/aliceVision/depthMap/SgmDepthList.cpp
 +++ b/src/aliceVision/depthMap/SgmDepthList.cpp
-@@ -269,6 +269,24 @@ void SgmDepthList::checkStartingAndStoppingDepth() const
+@@ -268,6 +268,24 @@ void SgmDepthList::checkStartingAndStoppingDepth() const
      assert(_depths.size() >= stoppingDepth);
  }
  
@@ -1555,7 +1540,7 @@ index b6f3069..1e7276b 100644
  void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, float& out_mid, std::size_t& out_nbDepths) const
  {
      using namespace boost::accumulators;
-@@ -292,9 +310,7 @@ void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, fl
+@@ -291,9 +309,7 @@ void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, fl
      out_nbDepths = 0;
  
      // for each landmark
@@ -1566,7 +1551,7 @@ index b6f3069..1e7276b 100644
          const Point3d point(landmark.getX()(0), landmark.getX()(1), landmark.getX()(2));
  
          // find rc observation
-@@ -302,7 +318,7 @@ void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, fl
+@@ -301,7 +317,7 @@ void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, fl
  
          // no rc observation
          if (it == landmark.getObservations().end())
@@ -1575,7 +1560,7 @@ index b6f3069..1e7276b 100644
  
          // get rc 2d observation
          const Vec2& obs2d = it->second.getCoordinates();
-@@ -316,7 +332,7 @@ void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, fl
+@@ -315,7 +331,7 @@ void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, fl
              midDepthPoint = midDepthPoint + point;
              ++out_nbDepths;
          }
@@ -1584,7 +1569,7 @@ index b6f3069..1e7276b 100644
  
      if (out_nbDepths > 0)
      {
-@@ -364,21 +380,19 @@ void SgmDepthList::getRcTcDepthRangeFromSfM(int tc, double& out_zmin, double& ou
+@@ -363,21 +379,19 @@ void SgmDepthList::getRcTcDepthRangeFromSfM(int tc, double& out_zmin, double& ou
      out_zmax = std::numeric_limits<double>::min();
  
      // for each landmark
@@ -1609,7 +1594,7 @@ index b6f3069..1e7276b 100644
  
          // get rc 2d observation
          const Vec2& obs2d = it->second.getCoordinates();
-@@ -393,7 +407,7 @@ void SgmDepthList::getRcTcDepthRangeFromSfM(int tc, double& out_zmin, double& ou
+@@ -392,7 +406,7 @@ void SgmDepthList::getRcTcDepthRangeFromSfM(int tc, double& out_zmin, double& ou
              out_zmin = std::min(out_zmin, depth);
              out_zmax = std::max(out_zmax, depth);
          }
@@ -1644,7 +1629,7 @@ index db401e5..0c54e7f 100644
  
  inline std::ostream& operator<<(std::ostream& os, const Tile& tile)
 diff --git a/src/aliceVision/depthMap/computeOnMultiGPUs.cpp b/src/aliceVision/depthMap/computeOnMultiGPUs.cpp
-index 8106b85..2f58ed6 100644
+index fad5b76..1428bca 100644
 --- a/src/aliceVision/depthMap/computeOnMultiGPUs.cpp
 +++ b/src/aliceVision/depthMap/computeOnMultiGPUs.cpp
 @@ -14,7 +14,9 @@ namespace depthMap {
@@ -1658,7 +1643,7 @@ index 8106b85..2f58ed6 100644
      const int nbCPUThreads = omp_get_max_threads();
  
      ALICEVISION_LOG_INFO("Number of GPU devices: " << nbGPUDevices << ", number of CPU threads: " << nbCPUThreads);
-@@ -31,7 +33,7 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
+@@ -40,7 +42,7 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
      {
          // the GPU sorting is determined by an environment variable named CUDA_DEVICE_ORDER
          // possible values: FASTEST_FIRST (default) or PCI_BUS_ID
@@ -1667,7 +1652,7 @@ index 8106b85..2f58ed6 100644
          gpujob.compute(cudaDeviceId, cams);
      }
      else
-@@ -44,7 +46,8 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
+@@ -53,7 +55,8 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
              const int cpuThreadId = omp_get_thread_num();
              const int cudaDeviceId = cpuThreadId % nbThreads;
  
@@ -1677,7 +1662,7 @@ index 8106b85..2f58ed6 100644
  
              const int nbCamsPerThread = (cams.size() / nbThreads);
              const int rcFrom = cudaDeviceId * nbCamsPerThread;
-@@ -62,7 +65,7 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
+@@ -71,7 +74,7 @@ void computeOnMultiGPUs(const std::vector<int>& cams, IGPUJob& gpujob, int nbGPU
                  subcams.push_back(cams[rc]);
              }
  
@@ -5278,7 +5263,7 @@ index 0000000..e7182a6
 +#pragma once
 +#include <cheshire/cuda_to_hip.h>
 diff --git a/src/aliceVision/depthMap/cuda/host/DeviceCache.cpp b/src/aliceVision/depthMap/cuda/host/DeviceCache.cpp
-index 32f0bd4..3383401 100644
+index 3a7a4b3..c5db855 100644
 --- a/src/aliceVision/depthMap/cuda/host/DeviceCache.cpp
 +++ b/src/aliceVision/depthMap/cuda/host/DeviceCache.cpp
 @@ -4,9 +4,14 @@
@@ -5328,7 +5313,7 @@ index 32f0bd4..3383401 100644
  
  void DeviceCache::clear()
  {
-@@ -219,6 +248,93 @@ DeviceCache::SingleDeviceCache& DeviceCache::getCurrentDeviceCache()
+@@ -233,6 +262,93 @@ DeviceCache::SingleDeviceCache& DeviceCache::getCurrentDeviceCache()
      return *(it->second);
  }
  
@@ -5422,7 +5407,7 @@ index 32f0bd4..3383401 100644
  void DeviceCache::addMipmapImage(int camId,
                                   int minDownscale,
                                   int maxDownscale,
-@@ -248,6 +364,22 @@ void DeviceCache::addMipmapImage(int camId,
+@@ -262,6 +378,22 @@ void DeviceCache::addMipmapImage(int camId,
      // get image buffer
      mvsUtils::ImagesCache<image::Image<image::RGBAfColor>>::ImgSharedPtr img = imageCache.getImg_sync(camId);
  
@@ -5445,7 +5430,7 @@ index 32f0bd4..3383401 100644
      // allocate the full size host-sided image buffer
      CudaSize<2> imgSize(img->width(), img->height());
      CudaHostMemoryHeap<CudaRGBA, 2> img_hmh(imgSize);
-@@ -280,6 +412,32 @@ void DeviceCache::addMipmapImage(int camId,
+@@ -294,6 +426,32 @@ void DeviceCache::addMipmapImage(int camId,
      deviceMipmapImage.fill(img_hmh, minDownscale, maxDownscale);
  }
  
@@ -5479,10 +5464,10 @@ index 32f0bd4..3383401 100644
  {
      // get current device cache
 diff --git a/src/aliceVision/depthMap/cuda/host/DeviceCache.hpp b/src/aliceVision/depthMap/cuda/host/DeviceCache.hpp
-index 32d0d45..4567fe6 100644
+index dca72ce..499b4f5 100644
 --- a/src/aliceVision/depthMap/cuda/host/DeviceCache.hpp
 +++ b/src/aliceVision/depthMap/cuda/host/DeviceCache.hpp
-@@ -69,6 +69,21 @@ class DeviceCache
+@@ -70,6 +70,21 @@ class DeviceCache
       * @param[in,out] imageCache the image cache to get host-side data
       * @param[in] mp the multi-view parameters
       */
@@ -5504,7 +5489,7 @@ index 32d0d45..4567fe6 100644
      void addCameraParams(int camId, int downscale, const mvsUtils::MultiViewParams& mp);
  
      /**
-@@ -88,6 +103,21 @@ class DeviceCache
+@@ -89,6 +104,21 @@ class DeviceCache
       */
      const int requestCameraParamsId(int camId, int downscale, const mvsUtils::MultiViewParams& mp);
  
@@ -5526,7 +5511,7 @@ index 32d0d45..4567fe6 100644
    private:
      // private members
  
-@@ -105,10 +135,27 @@ class DeviceCache
+@@ -106,6 +136,19 @@ class DeviceCache
          LRUCameraCache cameraParamCache;  //< device camera parameters id cached per (camera id, downscale)
  
          std::vector<std::unique_ptr<DeviceMipmapImage>> mipmaps;  //< cached device mipmap images
@@ -5545,6 +5530,9 @@ index 32d0d45..4567fe6 100644
 +#endif
      };
      std::map<int, std::unique_ptr<SingleDeviceCache>> _cachePerDevice;  // <cudaDeviceId, SingleDeviceCachePtr>
+ 
+@@ -114,6 +157,10 @@ class DeviceCache
+     std::mutex _cachePerDeviceMutex;
  
      // private methods
 +#ifdef CHESHIRE_HIP
@@ -5831,7 +5819,7 @@ index 21e9d5e..4d0b24e 100644
      {
          _cache.clear();
 diff --git a/src/aliceVision/depthMap/cuda/host/memory.hpp b/src/aliceVision/depthMap/cuda/host/memory.hpp
-index 294259f..4ef2d9d 100644
+index 35fbbc2..5bd7f20 100644
 --- a/src/aliceVision/depthMap/cuda/host/memory.hpp
 +++ b/src/aliceVision/depthMap/cuda/host/memory.hpp
 @@ -6,8 +6,13 @@
@@ -5900,7 +5888,7 @@ index 294259f..4ef2d9d 100644
  #include <stdio.h>
  #include <stdlib.h>
  #include <stdexcept>
-@@ -479,7 +528,7 @@ class CudaDeviceMemoryPitched : public CudaMemorySizeBase<Type, Dim>
+@@ -478,7 +527,7 @@ class CudaDeviceMemoryPitched : public CudaMemorySizeBase<Type, Dim>
  
          if (Dim == 2)
          {
@@ -5909,7 +5897,7 @@ index 294259f..4ef2d9d 100644
              if (err != cudaSuccess)
              {
                  int devid;
-@@ -498,7 +547,7 @@ class CudaDeviceMemoryPitched : public CudaMemorySizeBase<Type, Dim>
+@@ -497,7 +546,7 @@ class CudaDeviceMemoryPitched : public CudaMemorySizeBase<Type, Dim>
              extent.height = this->getUnitsInDim(1);
              extent.depth = this->getUnitsInDim(2);
              cudaPitchedPtr pitchDevPtr;
@@ -5918,7 +5906,7 @@ index 294259f..4ef2d9d 100644
              if (err != cudaSuccess)
              {
                  int devid;
-@@ -535,7 +584,7 @@ class CudaDeviceMemoryPitched : public CudaMemorySizeBase<Type, Dim>
+@@ -534,7 +583,7 @@ class CudaDeviceMemoryPitched : public CudaMemorySizeBase<Type, Dim>
          if (buffer == nullptr)
              return;
  
@@ -5927,7 +5915,7 @@ index 294259f..4ef2d9d 100644
          if (err != cudaSuccess)
          {
              std::stringstream ss;
-@@ -610,7 +659,7 @@ class CudaDeviceMemory : public CudaMemorySizeBase<Type, 1>
+@@ -609,7 +658,7 @@ class CudaDeviceMemory : public CudaMemorySizeBase<Type, 1>
      {
          this->setSize(size, true);
  
@@ -5936,7 +5924,7 @@ index 294259f..4ef2d9d 100644
  
          THROW_ON_CUDA_ERROR(err, "Could not allocate pinned host memory in " << __FILE__ << ":" << __LINE__ << ", " << cudaGetErrorString(err));
      }
-@@ -621,7 +670,7 @@ class CudaDeviceMemory : public CudaMemorySizeBase<Type, 1>
+@@ -620,7 +669,7 @@ class CudaDeviceMemory : public CudaMemorySizeBase<Type, 1>
          if (buffer == nullptr)
              return;
  
@@ -6814,7 +6802,7 @@ index 7a671e0..f700fb3 100644
  } // namespace depthMap
  } // namespace aliceVision
 diff --git a/src/aliceVision/feature/CMakeLists.txt b/src/aliceVision/feature/CMakeLists.txt
-index 514487d..102668b 100644
+index eaef87d..5a2422f 100644
 --- a/src/aliceVision/feature/CMakeLists.txt
 +++ b/src/aliceVision/feature/CMakeLists.txt
 @@ -97,6 +97,22 @@ endif()
@@ -6841,7 +6829,7 @@ index 514487d..102668b 100644
  
  # Link OpenCV library
 diff --git a/src/aliceVision/feature/Descriptor.hpp b/src/aliceVision/feature/Descriptor.hpp
-index 4de7d90..31d0771 100644
+index e69e1e5..97e6634 100644
 --- a/src/aliceVision/feature/Descriptor.hpp
 +++ b/src/aliceVision/feature/Descriptor.hpp
 @@ -6,6 +6,7 @@
@@ -6852,15 +6840,15 @@ index 4de7d90..31d0771 100644
  
  #include <aliceVision/numeric/numeric.hpp>
  
-@@ -15,6 +16,7 @@
+@@ -14,6 +15,7 @@
+ #include <fstream>
  #include <string>
  #include <vector>
- #include <exception>
 +#include <type_traits>  // cheshire: step 10b
  
  namespace aliceVision {
  namespace feature {
-@@ -270,6 +272,24 @@ inline void loadDescsFromBinFile(const std::string& sfileNameDescs, std::vector<
+@@ -269,6 +271,24 @@ inline void loadDescsFromBinFile(const std::string& sfileNameDescs, std::vector<
      // Compute the memory size of one descriptor
      constexpr std::size_t oneDescSize = FileDescriptorT::static_size * sizeof(typename FileDescriptorT::bin_type);
  
@@ -7194,10 +7182,10 @@ index 97f4ed5..8492905 100644
    : ImageDescriber(),
      _params(params),
 diff --git a/src/aliceVision/feature/sift/ImageDescriber_SIFT_popSIFT.hpp b/src/aliceVision/feature/sift/ImageDescriber_SIFT_popSIFT.hpp
-index 0266660..63d1f1d 100644
+index 641dca9..90dd3ee 100644
 --- a/src/aliceVision/feature/sift/ImageDescriber_SIFT_popSIFT.hpp
 +++ b/src/aliceVision/feature/sift/ImageDescriber_SIFT_popSIFT.hpp
-@@ -97,6 +97,13 @@ class ImageDescriber_SIFT_popSIFT : public ImageDescriber
+@@ -94,6 +94,13 @@ class ImageDescriber_SIFT_popSIFT : public ImageDescriber
       */
      ~ImageDescriber_SIFT_popSIFT() override;
  
@@ -7211,80 +7199,8 @@ index 0266660..63d1f1d 100644
    private:
      void resetConfiguration();
  
-diff --git a/src/aliceVision/feature/sift/SIFT.cpp b/src/aliceVision/feature/sift/SIFT.cpp
-index 0111a5b..26ce301 100644
---- a/src/aliceVision/feature/sift/SIFT.cpp
-+++ b/src/aliceVision/feature/sift/SIFT.cpp
-@@ -4,6 +4,7 @@
- // v. 2.0. If a copy of the MPL was not distributed with this file,
- // You can obtain one at https://mozilla.org/MPL/2.0/.
- 
-+#include <aliceVision/depthMap/cuda/hip/cheshire/env.h>  // cheshire (step 6q): CHESHIRE_* switches
- #include "SIFT.hpp"
- 
- namespace aliceVision {
-@@ -371,6 +372,23 @@ bool extractSIFT(const image::Image<float>& image,
- 
-         std::vector<std::vector<double>> anglesPerKeypoint(filteredKeypointsIndex.size());
- 
-+        // cheshire (step 16a): each keypoint's features in a slot of its own, appended in loop order after the loop
-+        static const bool cheshireSiftOrder = []() {
-+            const bool on = ::cheshire::env::flag("CHESHIRE_SIFT_SORT", true);
-+            if (on)
-+                ALICEVISION_LOG_INFO("cheshire: CPU SIFT keypoints in the order one thread adds them (CHESHIRE_SIFT_SORT=0 for arrival order)");
-+            else
-+                ALICEVISION_LOG_INFO("cheshire: CPU SIFT keypoints in arrival order (CHESHIRE_SIFT_SORT=0)");
-+            return on;
-+        }();
-+        struct CheshireSiftSlot
-+        {
-+            std::vector<Descriptor<T, 128>> descriptors;
-+            std::vector<PointFeature> features;
-+            std::vector<float> peaks;
-+        };
-+        std::vector<CheshireSiftSlot> cheshireSlots(cheshireSiftOrder ? filteredKeypointsIndex.size() : 0);
-+
- #pragma omp parallel for
-         for (int ii = 0; ii < static_cast<int>(filteredKeypointsIndex.size()); ++ii)
-         {
-@@ -393,12 +411,31 @@ bool extractSIFT(const image::Image<float>& image,
-                 vl_sift_calc_keypoint_descriptor(filt, &vlFeatDescriptor[0], keys + i, angles[q]);
-                 convertSIFT<T>(&vlFeatDescriptor[0], descriptor, params._rootSift);
- 
--#pragma omp critical
-+                if (cheshireSiftOrder)
-                 {
--                    regionsCasted->Descriptors().push_back(descriptor);
--                    regionsCasted->Features().push_back(fp);
--                    featuresPeakValue.push_back(keys[i].peak_value);
-+                    CheshireSiftSlot& slot = cheshireSlots[ii];
-+                    slot.descriptors.push_back(descriptor);
-+                    slot.features.push_back(fp);
-+                    slot.peaks.push_back(keys[i].peak_value);
-                 }
-+                else
-+                {
-+#pragma omp critical
-+                    {
-+                        regionsCasted->Descriptors().push_back(descriptor);
-+                        regionsCasted->Features().push_back(fp);
-+                        featuresPeakValue.push_back(keys[i].peak_value);
-+                    }
-+                }
-+            }
-+        }
-+        for (const CheshireSiftSlot& slot : cheshireSlots)  // empty unless cheshireSiftOrder
-+        {
-+            for (std::size_t k = 0; k < slot.features.size(); ++k)
-+            {
-+                regionsCasted->Descriptors().push_back(slot.descriptors[k]);
-+                regionsCasted->Features().push_back(slot.features[k]);
-+                featuresPeakValue.push_back(slot.peaks[k]);
-             }
-         }
- 
 diff --git a/src/aliceVision/fuseCut/CMakeLists.txt b/src/aliceVision/fuseCut/CMakeLists.txt
-index 1b7f39c..70c80a0 100644
+index 80fe73a..86ccae2 100644
 --- a/src/aliceVision/fuseCut/CMakeLists.txt
 +++ b/src/aliceVision/fuseCut/CMakeLists.txt
 @@ -24,6 +24,21 @@ set(fuseCut_files_sources
@@ -7557,7 +7473,7 @@ index 7b385ee..3602244 100644
      }
  
 diff --git a/src/aliceVision/fuseCut/GraphFiller.cpp b/src/aliceVision/fuseCut/GraphFiller.cpp
-index 6647c39..2fe221e 100644
+index 74f4450..c9b7cbf 100644
 --- a/src/aliceVision/fuseCut/GraphFiller.cpp
 +++ b/src/aliceVision/fuseCut/GraphFiller.cpp
 @@ -4,13 +4,26 @@
@@ -7655,7 +7571,7 @@ index 6647c39..2fe221e 100644
 +    }
 +#endif
      // choose random order to prevent waiting
-     const unsigned int seed = (unsigned int)_mp.userParams.get<unsigned int>("delaunaycut.seed", 0);
+     const int seed = _mp.userParams.get<int>("delaunaycut.seed", -1);
      const std::vector<int> verticesRandIds = mvsUtils::createRandomArrayOfIntegers(_verticesAttr.size(), seed);
 @@ -266,6 +342,25 @@ void GraphFiller::rayMarchingGraphFull(int vertexIndex,
  
@@ -7962,7 +7878,7 @@ index b148a97..9cd4756 100644
  private:
      void initCells();
 diff --git a/src/aliceVision/fuseCut/Kdtree.hpp b/src/aliceVision/fuseCut/Kdtree.hpp
-index 1a63489..c8a423c 100644
+index e688b05..624ebe4 100644
 --- a/src/aliceVision/fuseCut/Kdtree.hpp
 +++ b/src/aliceVision/fuseCut/Kdtree.hpp
 @@ -4,6 +4,8 @@
@@ -7974,7 +7890,7 @@ index 1a63489..c8a423c 100644
  #include "nanoflann.hpp"
  
  namespace aliceVision {
-@@ -114,7 +116,7 @@ class Tree
+@@ -115,7 +117,7 @@ class Tree
      {
          ALICEVISION_LOG_INFO("Build nanoflann KdTree index.");
          _pointCloudRef = std::make_unique<PointVectorAdaptator>(verticesCoords);
@@ -7984,10 +7900,10 @@ index 1a63489..c8a423c 100644
          ALICEVISION_LOG_INFO("KdTree created for " << verticesCoords.size() << " points.");
      }
 diff --git a/src/aliceVision/fuseCut/MaxFlow_AdjList.hpp b/src/aliceVision/fuseCut/MaxFlow_AdjList.hpp
-index 738e413..9d47359 100644
+index 93355bb..ba8cbd3 100644
 --- a/src/aliceVision/fuseCut/MaxFlow_AdjList.hpp
 +++ b/src/aliceVision/fuseCut/MaxFlow_AdjList.hpp
-@@ -141,6 +141,30 @@ class MaxFlow_AdjList
+@@ -139,6 +139,30 @@ class MaxFlow_AdjList
      /// is full
      inline bool isTarget(NodeType n) const { return (_color[n] == boost::white_color); }
  
@@ -8198,7 +8114,7 @@ index ac5605f..0fdd6b8 100644
                  }
              }
 diff --git a/src/aliceVision/fuseCut/PointCloud.cpp b/src/aliceVision/fuseCut/PointCloud.cpp
-index 50a15fd..8a2fae3 100644
+index d82b2b9..fa4f69e 100644
 --- a/src/aliceVision/fuseCut/PointCloud.cpp
 +++ b/src/aliceVision/fuseCut/PointCloud.cpp
 @@ -4,6 +4,13 @@
@@ -8412,14 +8328,14 @@ index 50a15fd..8a2fae3 100644
 @@ -769,7 +859,13 @@ void PointCloud::addGridHelperPoints(int helperPointsGridSize, const Point3d vox
      Point3d center = (voxel[0] + voxel[1] + voxel[2] + voxel[3] + voxel[4] + voxel[5] + voxel[6] + voxel[7]) / 8.0;
  
-     const unsigned int seed = (unsigned int)_mp.userParams.get<unsigned int>("delaunaycut.seed", 0);
--    std::mt19937 generator(seed != 0 ? seed : std::random_device{}());
+     const int seed = _mp.userParams.get<int>("delaunaycut.seed", -1);
+-    std::mt19937 generator(seed == -1 ? std::random_device{}() : seed);
 +    // cheshire: an unset seed drew from std::random_device, so the helper points, and every
 +    // mesh built on them, differed from run to run. A fixed value is used instead;
 +    // --seed and CHESHIRE_GRID_RANDOM=1 both still ask for something else.
 +    const bool cheshireGridOld = ::cheshire::env::flag("CHESHIRE_GRID_OLD");
 +    const bool cheshireGridRandom = ::cheshire::env::flag("CHESHIRE_GRID_RANDOM");
-+    const unsigned int cheshireSeed = seed != 0 ? seed : (cheshireGridRandom ? std::random_device{}() : 1u);
++    const unsigned int cheshireSeed = seed != -1 ? (unsigned int)seed : (cheshireGridRandom ? std::random_device{}() : 1u);
 +    std::mt19937 generator(cheshireSeed);
      auto rand = std::bind(std::uniform_real_distribution<float>{-1.0, 1.0}, generator);
  
@@ -8594,7 +8510,7 @@ index bd5e932..987a60c 100644
  
      std::map<VertexIndex, std::set<CellIndex>> neighboringCellsPerVertexTmp;
 diff --git a/src/aliceVision/image/CMakeLists.txt b/src/aliceVision/image/CMakeLists.txt
-index 1907d8f..bebc63f 100644
+index 23b5651..2fe4ea4 100644
 --- a/src/aliceVision/image/CMakeLists.txt
 +++ b/src/aliceVision/image/CMakeLists.txt
 @@ -14,6 +14,9 @@ set(image_files_headers
@@ -8650,12 +8566,15 @@ index 1907d8f..bebc63f 100644
  alicevision_add_library(aliceVision_image
      SOURCES ${image_files_headers} ${image_files_sources}
      PUBLIC_LINKS
-@@ -46,7 +79,26 @@ alicevision_add_library(aliceVision_image
+@@ -46,10 +79,29 @@ alicevision_add_library(aliceVision_image
      PRIVATE_LINKS
          aliceVision_system
          OpenEXR::OpenEXR
 +        ${CHESHIRE_JPG_LINK}
 +        ${CHESHIRE_REMAP_LINK}
+     PRIVATE_DEFINITIONS
+         # Installed location of config.ocio, used when ALICEVISION_ROOT is not defined
+         -DALICEVISION_INSTALL_DATADIR="${CMAKE_INSTALL_FULL_DATADIR}"
  )
 +if (CHESHIRE_JPG_LINK)
 +    target_compile_definitions(aliceVision_image PRIVATE CHESHIRE_HAVE_JPG=1)
@@ -8795,7 +8714,7 @@ index 1f29fe2..7055c2a 100644
                     image::Image<float>& outBuffer,
                     const std::string& kernel = "gaussian",
 diff --git a/src/aliceVision/image/io.cpp b/src/aliceVision/image/io.cpp
-index 8c5e1d3..186de35 100644
+index ed198cf..e0286cb 100644
 --- a/src/aliceVision/image/io.cpp
 +++ b/src/aliceVision/image/io.cpp
 @@ -6,7 +6,9 @@
@@ -8831,11 +8750,11 @@ index 8c5e1d3..186de35 100644
 +#include <memory>
 +#include <mutex>
 +#include <vector>
+ #include <OpenImageIO/filesystem.h>
  
  #include <boost/algorithm/string.hpp>
- 
-@@ -601,6 +622,433 @@ bool isRawFormat(const std::string& path)
-     return (imgFormat.compare("raw") == 0);
+@@ -815,6 +836,433 @@ void finalizeReadImage(oiio::ImageBuf& inBuf,
+     }
  }
  
 +// cheshire (step 6n): an 8-bit RGB file read as float RGB or RGBA straight into the caller's buffer.
@@ -9093,7 +9012,7 @@ index 8c5e1d3..186de35 100644
 +    {
 +        const std::string colorConfigPath = getAliceVisionOCIOConfig();
 +        if (colorConfigPath.empty())
-+            return false;  // upstream throws
++            return false;  // before 3.4.0 upstream threw here; 3.4.0's lookup throws itself when it finds no config
 +        // what colorconvert(dst, src, from, to, ..., &colorConfig) asks its config for
 +        const oiio::ColorConfig& colorConfig = cheshireColorConfig(colorConfigPath);
 +        const std::string toColorSpaceName = EImageColorSpace_enumToOIIOString(imageReadOptions.workingColorSpace);
@@ -9268,7 +9187,7 @@ index 8c5e1d3..186de35 100644
  template<typename T>
  void readImage(const std::string& path, oiio::TypeDesc format, int nchannels, Image<T>& image, const ImageReadOptions& imageReadOptions)
  {
-@@ -612,6 +1060,48 @@ void readImage(const std::string& path, oiio::TypeDesc format, int nchannels, Im
+@@ -826,6 +1274,48 @@ void readImage(const std::string& path, oiio::TypeDesc format, int nchannels, Im
      if (nchannels == 2)
          ALICEVISION_THROW_ERROR("Load of 2 channels is not supported. Image file: '" + path + "'.")
  
@@ -9317,7 +9236,7 @@ index 8c5e1d3..186de35 100644
      oiio::ImageSpec configSpec;
  
      const bool isRawImage = isRawFormat(path);
-@@ -1049,6 +1539,9 @@ bool containsHalfFloatOverflow(const oiio::ImageBuf& image)
+@@ -1140,6 +1630,9 @@ bool containsHalfFloatOverflow(const oiio::ImageBuf& image)
      return false;
  }
  
@@ -9327,7 +9246,7 @@ index 8c5e1d3..186de35 100644
  template<typename T>
  void writeImage(const std::string& path,
                  oiio::TypeDesc typeDesc,
-@@ -1227,7 +1720,8 @@ void writeImage(const std::string& path,
+@@ -1314,7 +1807,8 @@ void writeImage(const std::string& path,
      }
  
      // write image
@@ -9338,17 +9257,16 @@ index 8c5e1d3..186de35 100644
          const std::string error = outBuf->geterror();
          ALICEVISION_THROW_ERROR("Can't write output image file '" << path << "': "
 diff --git a/src/aliceVision/matching/ArrayMatcher_kdtreeFlann.hpp b/src/aliceVision/matching/ArrayMatcher_kdtreeFlann.hpp
-index 1dff233..6ebbb0a 100644
+index 2266362..27617d3 100644
 --- a/src/aliceVision/matching/ArrayMatcher_kdtreeFlann.hpp
 +++ b/src/aliceVision/matching/ArrayMatcher_kdtreeFlann.hpp
-@@ -6,18 +6,47 @@
+@@ -6,17 +6,46 @@
  // You can obtain one at https://mozilla.org/MPL/2.0/.
  
  #pragma once
 +#include <aliceVision/depthMap/cuda/hip/cheshire/env.h>  // cheshire (step 6q): CHESHIRE_* switches
  
  #include <aliceVision/matching/ArrayMatcher.hpp>
- #include <aliceVision/config.hpp>
  #include <aliceVision/alicevision_omp.hpp>
  
  #include <flann/flann.hpp>
@@ -9389,7 +9307,7 @@ index 1dff233..6ebbb0a 100644
  /// Implement ArrayMatcher as a FLANN KDtree matcher.
  // http://www.cs.ubc.ca/~mariusm/index.php/FLANN/FLANN
  // David G. Lowe and Marius Muja
-@@ -57,7 +86,18 @@ class ArrayMatcher_kdtreeFlann : public ArrayMatcher<Scalar, Metric>
+@@ -56,7 +85,18 @@ class ArrayMatcher_kdtreeFlann : public ArrayMatcher<Scalar, Metric>
          //-- Build FLANN index
          flann::KDTreeIndexParams params(4);
          params["random_seed"] = 1;
@@ -9408,7 +9326,7 @@ index 1dff233..6ebbb0a 100644
          _index->buildIndex();
  
          return true;
-@@ -136,7 +176,11 @@ class ArrayMatcher_kdtreeFlann : public ArrayMatcher<Scalar, Metric>
+@@ -135,7 +175,11 @@ class ArrayMatcher_kdtreeFlann : public ArrayMatcher<Scalar, Metric>
  
    private:
      std::unique_ptr<flann::Matrix<Scalar>> _datasetM;
@@ -9651,27 +9569,28 @@ index 0ed048a..d42893d 100644
  
    private:
 diff --git a/src/aliceVision/matchingImageCollection/GeometricFilter.hpp b/src/aliceVision/matchingImageCollection/GeometricFilter.hpp
-index ecd698a..901cd3f 100644
+index d54f576..671d202 100644
 --- a/src/aliceVision/matchingImageCollection/GeometricFilter.hpp
 +++ b/src/aliceVision/matchingImageCollection/GeometricFilter.hpp
-@@ -8,6 +8,9 @@
- #pragma once
- 
- #include <aliceVision/config.hpp>
+@@ -14,6 +14,9 @@
+ #include <aliceVision/system/ProgressDisplay.hpp>
+ #include <aliceVision/matchingImageCollection/GeometricInfo.hpp>
+ #include <aliceVision/numeric/randomGenerator.hpp>
 +#include <aliceVision/robustEstimation/ACRansac.hpp>  // cheshire: step 8d
 +#include <aliceVision/multiview/relativePose/FundamentalError.hpp>  // cheshire: step 8e
 +#include <aliceVision/multiview/relativePose/Fundamental7PSolver.hpp>  // cheshire: step 13a
- #include <aliceVision/feature/PointFeature.hpp>
- #include <aliceVision/feature/RegionsPerView.hpp>
- #include <aliceVision/matching/MatchesCollections.hpp>
-@@ -25,6 +28,38 @@ namespace matchingImageCollection {
+ #include <aliceVision/system/Logger.hpp>
+ 
+ #include <map>
+@@ -25,6 +28,39 @@ namespace matchingImageCollection {
  
  using namespace aliceVision::matching;
  
 +/**
 + * cheshire (step 10a): one pair of robustModelEstimation's loop below - the loop's body, moved here unchanged so that
 + * FeatureMatching's overlap of the GPU search with this filter (matching/gpu/featureMatchingOverlap.hpp) runs the very
-+ * same steps. True, with out_inliers, when the pair keeps a model.
++ * same steps. True, with out_inliers, when the pair keeps a model. randomNumberGenerator is the pair's own, as the loop
++ * seeds it: createSeededGenerator(baseSeed, imagePair.first, imagePair.second) (AliceVision 3.4.0, 8fde1bc).
 + */
 +template<typename GeometryFunctor>
 +bool robustModelEstimationOne(MatchesPerDescType& out_inliers,
@@ -9703,15 +9622,16 @@ index ecd698a..901cd3f 100644
  /**
   * @brief Perform robust model estimation (with optional guided_matching)
   * or all the pairs and regions correspondences contained in the putativeMatches set.
-@@ -66,18 +101,9 @@ void robustModelEstimation(PairwiseMatches& out_geometricMatches,
+@@ -68,19 +104,10 @@ void robustModelEstimation(PairwiseMatches& out_geometricMatches,
          // apply the geometric filter (robust model estimation)
          {
              MatchesPerDescType inliers;
 -            GeometryFunctor geometricFilter = functor;  // use a copy since we are in a multi-thread context
+             std::mt19937 pairRandomNumberGenerator = createSeededGenerator(baseSeed, imagePair.first, imagePair.second);
 -            const EstimationStatus state =
--              geometricFilter.geometricEstimation(sfmData, regionsPerView, imagePair, putativeMatchesPerType, randomNumberGenerator, inliers);
+-              geometricFilter.geometricEstimation(sfmData, regionsPerView, imagePair, putativeMatchesPerType, pairRandomNumberGenerator, inliers);
 -            if (state.hasStrongSupport)
-+            if (robustModelEstimationOne(inliers, sfmData, regionsPerView, functor, imagePair, putativeMatchesPerType, randomNumberGenerator,
++            if (robustModelEstimationOne(inliers, sfmData, regionsPerView, functor, imagePair, putativeMatchesPerType, pairRandomNumberGenerator,
 +                                         guidedMatching, distanceRatio))  // cheshire (step 10a): the body, shared with FeatureMatching's overlap
              {
 -                if (guidedMatching)
@@ -9724,7 +9644,7 @@ index ecd698a..901cd3f 100644
  #pragma omp critical
                  {
                      out_geometricMatches.emplace(currentPair, std::move(inliers));
-@@ -86,6 +112,9 @@ void robustModelEstimation(PairwiseMatches& out_geometricMatches,
+@@ -89,6 +116,9 @@ void robustModelEstimation(PairwiseMatches& out_geometricMatches,
          }
          ++progressDisplay;
      }
@@ -9734,7 +9654,7 @@ index ecd698a..901cd3f 100644
  }
  
  /**
-@@ -154,6 +183,9 @@ void robustModelEstimation(PairwiseGeometricInfo& out_geometricInfos,
+@@ -160,6 +190,9 @@ void robustModelEstimation(PairwiseGeometricInfo& out_geometricInfos,
          }
          ++progressDisplay;
      }
@@ -11761,10 +11681,10 @@ index c7e42f4..a333ae3 100644
  
  template<typename Image>
 diff --git a/src/aliceVision/mvsUtils/ImagesCache.hpp b/src/aliceVision/mvsUtils/ImagesCache.hpp
-index 8849153..4458680 100644
+index 03990ca..6bdbba8 100644
 --- a/src/aliceVision/mvsUtils/ImagesCache.hpp
 +++ b/src/aliceVision/mvsUtils/ImagesCache.hpp
-@@ -49,6 +49,9 @@ class ImagesCache
+@@ -48,6 +48,9 @@ class ImagesCache
      StaticVector<long> _mapIdClock;
  
      std::vector<std::mutex> _imagesMutexes;
@@ -11774,7 +11694,7 @@ index 8849153..4458680 100644
      std::vector<std::string> _imagesNames;
  
      std::list<std::future<void>> _asyncObjects;
-@@ -66,6 +69,19 @@ class ImagesCache
+@@ -65,6 +68,19 @@ class ImagesCache
  
      void initIC(std::vector<std::string>& imagesNames);
      void setCacheSize(int nbPreload);
@@ -12114,7 +12034,7 @@ index 911eab0..a803207 100644
  
      inline void setMaxViewAngle(float maxViewAngle) { _maxViewAngle = maxViewAngle; }
 diff --git a/src/aliceVision/mvsUtils/fileIO.cpp b/src/aliceVision/mvsUtils/fileIO.cpp
-index 0403b03..eec2160 100644
+index ff1fd82..da4afd6 100644
 --- a/src/aliceVision/mvsUtils/fileIO.cpp
 +++ b/src/aliceVision/mvsUtils/fileIO.cpp
 @@ -4,6 +4,7 @@
@@ -12133,9 +12053,9 @@ index 0403b03..eec2160 100644
 +#include <cstdlib>
 +#include <string>
  
- namespace aliceVision {
- namespace mvsUtils {
-@@ -382,9 +386,45 @@ Matrix3x4 load3x4MatrixFromFile(std::istream& in)
+ #include <cmath>
+ 
+@@ -384,9 +388,45 @@ Matrix3x4 load3x4MatrixFromFile(std::istream& in)
      return m;
  }
  
@@ -12181,7 +12101,7 @@ index 0403b03..eec2160 100644
      // check image size
      auto checkImageSize = [&path, &mp, camId, &img]() {
          if ((mp.getOriginalWidth(camId) != img.width()) || (mp.getOriginalHeight(camId) != img.height()))
-@@ -402,14 +442,17 @@ void loadImage(const std::string& path, const MultiViewParams& mp, int camId, Im
+@@ -404,14 +444,17 @@ void loadImage(const std::string& path, const MultiViewParams& mp, int camId, Im
      {
          image::readImage(path, img, colorspace);
          checkImageSize();
@@ -12199,15 +12119,14 @@ index 0403b03..eec2160 100644
  
          float exposureCompensation = metadata.get_float("AliceVision:EVComp", -1);
  
-@@ -428,21 +471,29 @@ void loadImage(const std::string& path, const MultiViewParams& mp, int camId, Im
-                 img(i)[1] *= exposureCompensation;
+@@ -439,20 +482,28 @@ void loadImage(const std::string& path, const MultiViewParams& mp, int camId, Im
                  img(i)[2] *= exposureCompensation;
              }
-+            cheshireLap(cheshireEv);
- 
-             imageAlgo::colorconvert(img, image::EImageColorSpace::LINEAR, colorspace);
-+            cheshireLap(cheshireColour);
          }
++        cheshireLap(cheshireEv);
+ 
+         imageAlgo::colorconvert(img, image::EImageColorSpace::LINEAR, colorspace);
++        cheshireLap(cheshireColour);
      }
  
      // scale chosen by the user and apply during the process
@@ -12290,7 +12209,7 @@ index b2047a8..e7542af 100644
  inline double Nullspace2(const TMat& A, TVec1& x1, TVec2& x2)
  {
 diff --git a/src/aliceVision/robustEstimation/ACRansac.hpp b/src/aliceVision/robustEstimation/ACRansac.hpp
-index bb91d4e..3e93a09 100644
+index c72acd9..baf850f 100644
 --- a/src/aliceVision/robustEstimation/ACRansac.hpp
 +++ b/src/aliceVision/robustEstimation/ACRansac.hpp
 @@ -8,10 +8,16 @@
@@ -12309,8 +12228,8 @@ index bb91d4e..3e93a09 100644
 +#include <cstdlib>  // cheshire
  #include <algorithm>
  #include <cmath>
- #include <iostream>
-@@ -79,12 +85,96 @@ void makelogcombi(std::size_t k, std::size_t n, std::vector<Type>& vec_logc_k, s
+ #include <limits>
+@@ -77,12 +83,96 @@ void makelogcombi(std::size_t k, std::size_t n, std::vector<Type>& vec_logc_k, s
   */
  using ErrorIndex = std::pair<double, size_t>;
  
@@ -12408,7 +12327,7 @@ index bb91d4e..3e93a09 100644
                            double loge0,
                            double maxThreshold,
                            const std::vector<float>& logc_n,
-@@ -94,9 +184,9 @@ inline ErrorIndex bestNFA(int startIndex,  // number of point required for estim
+@@ -92,9 +182,9 @@ inline ErrorIndex bestNFA(int startIndex,  // number of point required for estim
      ErrorIndex bestIndex(std::numeric_limits<double>::infinity(), startIndex);
      const size_t n = e.size();
  
@@ -12420,7 +12339,7 @@ index bb91d4e..3e93a09 100644
          double residual = sqrt(squaredResidual) + std::numeric_limits<float>::epsilon();
  
          const double logalpha = logalpha0 + errorVectorDimension * log10(residual);
-@@ -111,6 +201,184 @@ inline ErrorIndex bestNFA(int startIndex,  // number of point required for estim
+@@ -109,6 +199,187 @@ inline ErrorIndex bestNFA(int startIndex,  // number of point required for estim
      return bestIndex;
  }
  
@@ -12434,8 +12353,11 @@ index bb91d4e..3e93a09 100644
 +// plus a margin for the rounding on both sides, bestNFA could not have returned a better model and the sort and the scan
 +// are skipped: 99.7 % of the models there, the bound costing a twentieth of what it replaces. Anything else - no model yet
 +// (minNFA infinite), a negative or NaN residual, a kernel with dim <= 0 - sorts and scans as before.
-+// CHESHIRE_ACR_BOUND=0 sorts every model; CHESHIRE_ACR_BOUND_CHECK=1 also sorts and scans every skipped model and
-+// counts those bestNFA would have taken.
++// AliceVision 3.4.0 skips such models too (bestNFALowerBound, below: 16 bins per binade, each rank scored with its bin's
++// smallest residual). Both bounds only skip models bestNFA would not have taken, so both give the same models; this one
++// costs one pass of bit shifts and two scores per bucket where upstream's takes two frexp passes and a score per rank,
++// so it runs in upstream's place. CHESHIRE_ACR_BOUND=0 (or CHESHIRE_ACR_PAIRSORT=1) gives upstream's bound;
++// CHESHIRE_ACR_BOUND_CHECK=1 also sorts and scans every model this one skipped and counts those bestNFA would have taken.
 +inline bool cheshireAcrBoundCheck()
 +{
 +    static const bool on = ::cheshire::env::flag("CHESHIRE_ACR_BOUND_CHECK");
@@ -12603,9 +12525,9 @@ index bb91d4e..3e93a09 100644
 +}
 +
  /**
-  * @brief An implementation of the "Random Sample Consensus" algorithm based on a-contrario estimator
-  * to automatically estimate the error threshold.
-@@ -161,8 +429,11 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
+  * @brief Compute a lower bound of bestNFA(...).first in linear time, without sorting the errors.
+  *
+@@ -271,8 +542,11 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
                                    ? std::numeric_limits<double>::infinity()
                                    : precision * precision * kernel.thresholdNormalizer() * kernel.thresholdNormalizer();
  
@@ -12618,7 +12540,7 @@ index bb91d4e..3e93a09 100644
  
      // Possible sampling indices [0,..,nData] (will change in the optimization phase)
      std::vector<size_t> vec_index(nData);
-@@ -172,6 +443,9 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
+@@ -282,6 +556,9 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
      const double loge0 = log10((double)kernel.getMaximumNbModels() * (nData - sizeSample));
      std::vector<float> vec_logc_n, vec_logc_k;
      makelogcombi(sizeSample, nData, vec_logc_k, vec_logc_n);
@@ -12628,9 +12550,9 @@ index bb91d4e..3e93a09 100644
  
      // Output parameters
      double minNFA = std::numeric_limits<double>::infinity();
-@@ -183,17 +457,78 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
- 
-     bool bACRansacMode = (precision == std::numeric_limits<double>::infinity());
+@@ -299,17 +576,78 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
+     // Margin on the lower bound, in log10 units, so that rounding in log10() can never reject a better model
+     const double lowerBoundMargin = 1e-6;
  
 +    // cheshire (step 13a): with a kernel that fits several samples at once (the 7-point fundamental's, Eigen's SVD in
 +    // AVX2 lanes), the next iterations' samples are drawn ahead, four at a time, as those iterations would draw them,
@@ -12708,10 +12630,21 @@ index bb91d4e..3e93a09 100644
  
          // Evaluate models
          bool better = false;
-@@ -215,20 +550,52 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
-             }
+@@ -332,7 +670,9 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
              if (bACRansacMode)
              {
+                 // Skip the sort when this model cannot beat the best NFA found so far
+-                if (minNFA != std::numeric_limits<double>::infinity())
++                // cheshire (step 8d): Cheshire's bound, below, runs in this one's place; this one under CHESHIRE_ACR_BOUND=0
++                // or CHESHIRE_ACR_PAIRSORT=1, or for a kernel Cheshire's cannot bound. The same models either way.
++                if ((cheshirePairSort || !cheshireBound.usable) && minNFA != std::numeric_limits<double>::infinity())
+                 {
+                     const double lowerBound = bestNFALowerBound(sizeSample, kernel.logalpha0(), vec_residuals_, loge0, maxThreshold, vec_logc_n,
+                                                                 vec_logc_k, kernel.errorVectorDimension(), binCount, binMin);
+@@ -340,20 +680,52 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
+                         continue;
+                 }
+ 
 -                for (size_t i = 0; i < nData; ++i)
 +                // cheshire: bestNFA reads residuals only, so sort 8-byte keys rather than
 +                // (residual, index) pairs. The value sequence is the same either way.
@@ -12769,7 +12702,7 @@ index bb91d4e..3e93a09 100644
                      better = true;
                      minNFA = best.first;
                      vec_inliers.resize(best.second);
-@@ -245,6 +612,9 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
+@@ -370,6 +742,9 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
              }  // if(bACRansacMode)
          }      // for(size_t k...
  
@@ -12779,7 +12712,7 @@ index bb91d4e..3e93a09 100644
          // Early exit test -> no meaningful model found after nIterReserve*2 iterations
          if (!bACRansacMode && iter > nIterReserve * 2)
              break;
-@@ -261,6 +631,8 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
+@@ -386,6 +761,8 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
              else
              {
                  // ACRANSAC optimization: draw samples among best set of inliers so far
@@ -12788,7 +12721,7 @@ index bb91d4e..3e93a09 100644
                  vec_index = vec_inliers;
                  if (nIterReserve)
                  {
-@@ -271,6 +643,9 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
+@@ -396,6 +773,9 @@ std::pair<double, double> ACRANSAC(const Kernel& kernel,
          }
      }
  
@@ -12799,7 +12732,7 @@ index bb91d4e..3e93a09 100644
          vec_inliers.clear();
  
 diff --git a/src/aliceVision/robustEstimation/NACRansac.hpp b/src/aliceVision/robustEstimation/NACRansac.hpp
-index 9fb779d..a28e852 100644
+index 519fb87..a5d9918 100644
 --- a/src/aliceVision/robustEstimation/NACRansac.hpp
 +++ b/src/aliceVision/robustEstimation/NACRansac.hpp
 @@ -8,8 +8,12 @@
@@ -12839,7 +12772,7 @@ index 9fb779d..a28e852 100644
  
      const double logalpha = logalpha0 + errorVectorDimension * log10(residual);
      const double nfa = loge0 + logalpha * (double) (k - startIndex) + logc_n[k] + logc_k[k];
-@@ -79,6 +84,313 @@ inline ErrorIndex bestNFA2(int startIndex, //number of point required for estima
+@@ -79,6 +84,320 @@ inline ErrorIndex bestNFA2(int startIndex, //number of point required for estima
   *
   * @return (errorMax, minNFA)
   */
@@ -12929,6 +12862,8 @@ index 9fb779d..a28e852 100644
 +    std::vector<double> residuals;
 +    std::vector<std::uint64_t> keys, keysScratch;
 +    std::vector<ErrorIndex> pairs;
++    std::vector<std::size_t> binCount;  // AliceVision 3.4.0's bestNFALowerBound, where 8d's bound is not used
++    std::vector<double> binMin;
 +};
 +
 +/// NACRANSAC's loop state, which the batches read and change as the loop does
@@ -12958,11 +12893,16 @@ index 9fb779d..a28e852 100644
 +};
 +
 +/// The a-contrario score of sc.residuals against minNFA, by step 9a's path: the bound, then the key sort and bestNFA2, or
-+/// the pairs for a negative, -0.0 or NaN residual. A skipped model scores (inf, sizeSample), as in the loop.
++/// the pairs for a negative, -0.0 or NaN residual. A skipped model scores (inf, sizeSample), as in the loop. Where 8d's
++/// bound is not used (CHESHIRE_ACR_PAIRSORT=1, CHESHIRE_ACR_BOUND=0), AliceVision 3.4.0's own skips first, as in the loop.
 +template <typename Kernel>
 +ErrorIndex cheshireNacrScore(const CheshireNacrState<Kernel>& st, CheshireNacrScratch& sc, double minNFA)
 +{
 +    const Kernel& kernel = st.kernel;
++    if ((st.pairSort || !st.bound.usable) && minNFA != std::numeric_limits<double>::infinity() &&
++        bestNFALowerBound<false>(st.sizeSample, kernel.logalpha0(), sc.residuals, st.loge0, st.maxThreshold, st.vec_logc_n, st.vec_logc_k,
++                                 kernel.errorVectorDimension(), sc.binCount, sc.binMin) - 1e-6 >= minNFA)
++        return ErrorIndex(std::numeric_limits<double>::infinity(), st.sizeSample);  // upstream's `continue`: not below minNFA
 +    const bool skip = !st.pairSort && cheshireAcrCannotBeat(st.bound, sc.residuals, st.sizeSample, kernel.logalpha0(), st.loge0,
 +                                                            st.maxThreshold, kernel.errorVectorDimension(), minNFA, false);
 +    if (!st.pairSort && cheshireAcrBoundCheck())
@@ -13153,7 +13093,7 @@ index 9fb779d..a28e852 100644
  template <typename Kernel>
  std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNumberGenerator,
                                     std::vector<size_t>& vec_inliers, std::size_t nIter = 1024,
-@@ -86,6 +398,13 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
+@@ -86,6 +405,13 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
                                     double precision = std::numeric_limits<double>::infinity())
  {
      vec_inliers.clear();
@@ -13167,7 +13107,7 @@ index 9fb779d..a28e852 100644
  
      const std::size_t sizeSample = kernel.getMinimumNbRequiredSamples();
      const std::size_t nData = kernel.nbSamples();
-@@ -100,6 +419,9 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
+@@ -100,6 +426,9 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
  
      std::vector<ErrorIndex> vec_residuals(nData); // [residual,index]
      std::vector<double> vec_residuals_(nData);
@@ -13177,7 +13117,7 @@ index 9fb779d..a28e852 100644
  
      // Possible sampling indices [0,..,nData] (will change in the optimization phase)
      std::vector<size_t> vec_index(nData);
-@@ -109,6 +431,9 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
+@@ -109,6 +438,9 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
      const double loge0 = log10((double)kernel.getMaximumNbModels() * (nData - sizeSample));
      std::vector<float> vec_logc_n, vec_logc_k;
      makelogcombi(sizeSample, nData, vec_logc_k, vec_logc_n);
@@ -13187,9 +13127,9 @@ index 9fb779d..a28e852 100644
  
      // Output parameters
      double minNFA = std::numeric_limits<double>::infinity();
-@@ -120,6 +445,15 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
- 
-     bool bACRansacMode = (precision == std::numeric_limits<double>::infinity());
+@@ -126,6 +458,15 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
+     // Margin on the lower bound, in log10 units, so that rounding in log10() can never reject a better model
+     const double lowerBoundMargin = 1e-6;
  
 +    if (cheshireBatch)  // cheshire (step 9b): the loop below, in batches on every core
 +    {
@@ -13203,10 +13143,21 @@ index 9fb779d..a28e852 100644
      // Main estimation loop.
      for(std::size_t iter = 0; iter < nIter; ++iter)
      {
-@@ -152,20 +486,65 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
-             }
+@@ -159,7 +500,9 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
              if(bACRansacMode)
              {
+                 // Skip the sort when this model cannot beat the best NFA found so far
+-                if(minNFA != std::numeric_limits<double>::infinity())
++                // cheshire (step 9a): 8d's bound, below, runs in this one's place; this one under CHESHIRE_ACR_BOUND=0 or
++                // CHESHIRE_ACR_PAIRSORT=1, or for a kernel 8d's cannot bound. The same models either way.
++                if((cheshirePairSort || !cheshireBound.usable) && minNFA != std::numeric_limits<double>::infinity())
+                 {
+                     const double lowerBound = bestNFALowerBound<false>(sizeSample, kernel.logalpha0(), vec_residuals_, loge0, maxThreshold, vec_logc_n,
+                                                                        vec_logc_k, kernel.errorVectorDimension(), binCount, binMin);
+@@ -167,20 +510,65 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
+                         continue;
+                 }
+ 
 -                for(size_t i = 0; i < nData; ++i)
 +                // cheshire (step 9a): 8d for NACRANSAC. The bound on the unsorted residuals skips the sort and the scan
 +                // of a model that cannot beat minNFA. bestNFA2 reads residuals only, so a model the bound does not skip
@@ -13224,8 +13175,6 @@ index 9fb779d..a28e852 100644
                  {
 -                    const double error = vec_residuals_[i];
 -                    vec_residuals[i] = ErrorIndex(error, i);
--                }
--                std::sort(vec_residuals.begin(), vec_residuals.end());
 +                    bool cheshireOdd = cheshirePairSort;
 +                    for (size_t i = 0; i < nData && !cheshireOdd; ++i)
 +                    {
@@ -13243,10 +13192,7 @@ index 9fb779d..a28e852 100644
 +                        }
 +                        std::sort(vec_residuals.begin(), vec_residuals.end());
 +                        cheshirePairsSorted = true;
- 
--                // Most meaningful discrimination inliers/outliers
--                const ErrorIndex best = bestNFA2(sizeSample, kernel.logalpha0(), vec_residuals, loge0, maxThreshold,
--                                                vec_logc_n, vec_logc_k, kernel.errorVectorDimension());
++
 +                        // Most meaningful discrimination inliers/outliers
 +                        best = bestNFA2(sizeSample, kernel.logalpha0(), vec_residuals, loge0, maxThreshold,
 +                                        vec_logc_n, vec_logc_k, kernel.errorVectorDimension());
@@ -13259,7 +13205,12 @@ index 9fb779d..a28e852 100644
 +                    }
 +                    if (cheshireSkip)
 +                        cheshireAcrBoundCompare(best, minNFA);
-+                }
+                 }
+-                std::sort(vec_residuals.begin(), vec_residuals.end());
+-
+-                // Most meaningful discrimination inliers/outliers
+-                const ErrorIndex best = bestNFA2(sizeSample, kernel.logalpha0(), vec_residuals, loge0, maxThreshold,
+-                                                vec_logc_n, vec_logc_k, kernel.errorVectorDimension());
 +                if (cheshireSkip)
 +                    best = ErrorIndex(std::numeric_limits<double>::infinity(), sizeSample);  // not below minNFA
  
@@ -13277,7 +13228,7 @@ index 9fb779d..a28e852 100644
                      better = true;
                      minNFA = best.first;
                      vec_inliers.resize(best.second);
-@@ -214,6 +593,28 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
+@@ -229,6 +617,28 @@ std::pair<double, double> NACRANSAC(const Kernel& kernel, std::mt19937& randomNu
          vec_inliers.clear();
      }
  
@@ -13307,10 +13258,10 @@ index 9fb779d..a28e852 100644
  }
  
 diff --git a/src/aliceVision/sfm/CMakeLists.txt b/src/aliceVision/sfm/CMakeLists.txt
-index 96e9953..0f9d12f 100644
+index c403070..cbdc252 100644
 --- a/src/aliceVision/sfm/CMakeLists.txt
 +++ b/src/aliceVision/sfm/CMakeLists.txt
-@@ -107,6 +107,20 @@ set(sfm_files_sources
+@@ -111,6 +111,20 @@ set(sfm_files_sources
      sfmTriangulation.cpp
  )
  
@@ -13331,7 +13282,7 @@ index 96e9953..0f9d12f 100644
  alicevision_add_library(aliceVision_sfm_bundle
      SOURCES ${sfm_bundle_files_headers} ${sfm_bundle_files_sources}
      PUBLIC_LINKS
-@@ -118,7 +132,11 @@ alicevision_add_library(aliceVision_sfm_bundle
+@@ -122,7 +136,11 @@ alicevision_add_library(aliceVision_sfm_bundle
          Boost::boost
          ${CERES_LIBRARIES}
          LEMON::lemon
@@ -13474,10 +13425,10 @@ index 9500f70..3751968 100644
          // retrieve the common track Ids
          for (IndexT landmarkId : newViewLandmarks)
 diff --git a/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.cpp b/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.cpp
-index bd0bf27..3eb6d70 100644
+index 54a8ea7..13896d5 100644
 --- a/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.cpp
 +++ b/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.cpp
-@@ -5,6 +5,10 @@
+@@ -5,11 +5,17 @@
  // v. 2.0. If a copy of the MPL was not distributed with this file,
  // You can obtain one at https://mozilla.org/MPL/2.0/.
  
@@ -13485,10 +13436,8 @@ index bd0bf27..3eb6d70 100644
 +#include <unordered_map>  // cheshire: step 5q
 +#include <chrono>  // cheshire: step 5o
 +#include <cstdlib>  // cheshire: CHESHIRE_BA_PROFILE
- #include <aliceVision/config.hpp>
- #include <aliceVision/alicevision_omp.hpp>
  #include <aliceVision/system/Logger.hpp>
-@@ -12,6 +16,8 @@
+ #include <aliceVision/sfm/bundle/BundleAdjustmentCeres.hpp>
  #include <aliceVision/sfm/bundle/costfunctions/constraint2d.hpp>
  #include <aliceVision/sfm/bundle/costfunctions/constraintPoint.hpp>
  #include <aliceVision/sfm/bundle/costfunctions/projection.hpp>
@@ -13497,7 +13446,7 @@ index bd0bf27..3eb6d70 100644
  #include <aliceVision/sfm/bundle/costfunctions/projectionMesh.hpp>
  #include <aliceVision/sfm/bundle/costfunctions/rotationPrior.hpp>
  #include <aliceVision/sfm/bundle/costfunctions/temporalConstraint.hpp>
-@@ -207,7 +213,7 @@ void BundleAdjustmentCeres::setSolverOptions(ceres::Solver::Options& solverOptio
+@@ -206,7 +212,7 @@ void BundleAdjustmentCeres::setSolverOptions(ceres::Solver::Options& solverOptio
      solverOptions.minimizer_progress_to_stdout = _ceresOptions.verbose;
      solverOptions.logging_type = ceres::SILENT;
      solverOptions.update_state_every_iteration = true;
@@ -13506,7 +13455,7 @@ index bd0bf27..3eb6d70 100644
      solverOptions.max_num_iterations = _ceresOptions.maxNumIterations;
      solverOptions.max_num_consecutive_invalid_steps = 10;
      /*solverOptions.function_tolerance = 1e-12;
-@@ -215,7 +221,7 @@ void BundleAdjustmentCeres::setSolverOptions(ceres::Solver::Options& solverOptio
+@@ -214,7 +220,7 @@ void BundleAdjustmentCeres::setSolverOptions(ceres::Solver::Options& solverOptio
      solverOptions.parameter_tolerance = 1e-12;*/
  
  #if CERES_VERSION_MAJOR < 2
@@ -13515,7 +13464,7 @@ index bd0bf27..3eb6d70 100644
  #endif
  
      if (_ceresOptions.useParametersOrdering)
-@@ -387,11 +393,19 @@ void BundleAdjustmentCeres::addIntrinsicsToProblem(const sfmData::SfMData& sfmDa
+@@ -363,11 +369,19 @@ void BundleAdjustmentCeres::addIntrinsicsToProblem(const sfmData::SfMData& sfmDa
          }
  
          //Create a copy of the intrinsics to enable rollback
@@ -13536,7 +13485,7 @@ index bd0bf27..3eb6d70 100644
          double* intrinsicBlockPtr = intrinsicBlock.data();
          problem.AddParameterBlock(intrinsicBlockPtr, intrinsicBlock.size());
  
-@@ -500,7 +514,14 @@ void BundleAdjustmentCeres::addIntrinsicsToProblem(const sfmData::SfMData& sfmDa
+@@ -476,7 +490,14 @@ void BundleAdjustmentCeres::addIntrinsicsToProblem(const sfmData::SfMData& sfmDa
              {
                  //Create data block for intrinsics inside ceres
                  std::vector<double>& distortionBlock = _distortionsBlocks[intrinsicId];
@@ -13552,7 +13501,7 @@ index bd0bf27..3eb6d70 100644
                  double* distortionBlockPtr = distortionBlock.data();
                  problem.AddParameterBlock(distortionBlockPtr, distortionBlock.size());
  
-@@ -522,6 +543,19 @@ void BundleAdjustmentCeres::addIntrinsicsToProblem(const sfmData::SfMData& sfmDa
+@@ -498,6 +519,19 @@ void BundleAdjustmentCeres::addIntrinsicsToProblem(const sfmData::SfMData& sfmDa
  
  void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmData, ERefineOptions refineOptions, ceres::Problem& problem, std::vector<ceres::ResidualBlockId>& blockIds)
  {
@@ -13571,8 +13520,8 @@ index bd0bf27..3eb6d70 100644
 +    cheshireViews.reserve(sfmData.getViews().size());
      const bool refineStructure = refineOptions & REFINE_STRUCTURE;
  
-     // set a LossFunction to be less penalized by false measurements.
-@@ -551,6 +585,7 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
+     // build the residual blocks corresponding to the track observations
+@@ -523,6 +557,7 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
          //If the landmark has a referenceViewIndex set, then retrieve the reference pose
          int sizeLandmark = 3;
          double * referencePoseBlockPtr = nullptr;
@@ -13580,7 +13529,7 @@ index bd0bf27..3eb6d70 100644
  
  
          if (landmark.getReferenceViewIndex() != UndefinedIndexT)
-@@ -576,6 +611,7 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
+@@ -564,6 +599,7 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
              landmarkBlock[2] = refX.z();
  
              referencePoseBlockPtr = _posesBlocks.at(refview.getPoseId()).data();
@@ -13588,7 +13537,7 @@ index bd0bf27..3eb6d70 100644
          }
  
          double* landmarkBlockPtr = landmarkBlock.data();
-@@ -585,48 +621,55 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
+@@ -573,55 +609,62 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
  
          // add landmark parameter to the all parameters blocks pointers list
          _allParametersBlocks.push_back(landmarkBlockPtr);
@@ -13677,13 +13626,9 @@ index bd0bf27..3eb6d70 100644
 +            const std::shared_ptr<IntrinsicBase>& intrinsic = cheshireView.intrinsicObject;
 +            double* distortionBlockPtr = cheshireView.distortion;
  
-             ceres::LossFunction* weightedLossFunction = lossFunction;
-             if (observation.getWeight() != 1.0)
-@@ -636,10 +679,10 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
- 
              if (view.isPartOfRig() && !view.isPoseIndependant())
              {
--                ceres::CostFunction* costFunction = ProjectionErrorFunctor::createCostFunction(intrinsic, observation);
+-                ceres::CostFunction* costFunction = ProjectionErrorFunctor<true>::createCostFunction(intrinsic, observation);
 +                ceres::CostFunction* costFunction = cheshire::createProjectionCost(true, intrinsic, observation);  // cheshire: step 5m
  
                  double* rigBlockPtr = _rigBlocks.at(view.getRigId()).at(view.getSubPoseId()).data();
@@ -13692,7 +13637,7 @@ index bd0bf27..3eb6d70 100644
  
                  std::vector<double*> params;
                  params.push_back(intrinsicBlockPtr);
-@@ -657,7 +700,7 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
+@@ -639,7 +682,7 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
  
                  if (_ceresOptions.useParametersOrdering && !samePose)
                  {
@@ -13700,12 +13645,12 @@ index bd0bf27..3eb6d70 100644
 +                    cheshireOrder(referencePoseBlockPtr, cheshirePoseGroup(cheshireReferencePoseId));  // cheshire: step 5n
                  }
  
-                 ceres::CostFunction* costFunction = ProjectionMeshErrorFunctor::createCostFunction(intrinsic, observation, landmark.getPointFetcher(), samePose);
-@@ -677,15 +720,10 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
+                 ceres::CostFunction* costFunction = ProjectionMeshErrorFunctor::createCostFunction(intrinsic, observation, landmark.getPointFetcher(), _meshTangentPlanes.at(landmarkId), samePose);
+@@ -659,15 +702,10 @@ void BundleAdjustmentCeres::addLandmarksToProblem(const sfmData::SfMData& sfmDat
              }
              else
              {
--                ceres::CostFunction* costFunction = ProjectionSimpleErrorFunctor::createCostFunction(intrinsic, observation);
+-                ceres::CostFunction* costFunction = ProjectionErrorFunctor<false>::createCostFunction(intrinsic, observation);
 +                ceres::CostFunction* costFunction = cheshire::createProjectionCost(false, intrinsic, observation);  // cheshire: step 5m
  
 -                std::vector<double*> params;
@@ -13714,13 +13659,13 @@ index bd0bf27..3eb6d70 100644
 -                params.push_back(poseBlockPtr);
 -                params.push_back(landmarkBlockPtr);
 -
--                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, weightedLossFunction, params);
+-                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, getLossFunction(observation.getWeight()), params);
 +                double* params[4] = {intrinsicBlockPtr, distortionBlockPtr, poseBlockPtr, landmarkBlockPtr};  // cheshire (step 5q): no vector per observation
-+                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, weightedLossFunction, params, 4);
++                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, getLossFunction(observation.getWeight()), params, 4);
                  blockIds.push_back(blockId);
              }
  
-@@ -765,9 +803,9 @@ void BundleAdjustmentCeres::addSurveyPointsToProblem(const sfmData::SfMData& sfm
+@@ -747,9 +785,9 @@ void BundleAdjustmentCeres::addSurveyPointsToProblem(const sfmData::SfMData& sfm
          // apply a specific parameter ordering:
          if (_ceresOptions.useParametersOrdering)
          {
@@ -13733,7 +13678,7 @@ index bd0bf27..3eb6d70 100644
          }
  
  
-@@ -994,7 +1032,7 @@ void BundleAdjustmentCeres::addTemporalSmoothnessToProblem(const sfmData::SfMDat
+@@ -968,7 +1006,7 @@ void BundleAdjustmentCeres::addTemporalSmoothnessToProblem(const sfmData::SfMDat
          for (IndexT frameIdx = firstViewWithPose; frameIdx <= lastViewWithPose; frameIdx++)
          {
              poseBlockPtrs.push_back(_posesBlocks.at(poseIdsVec.at(frameIdx)).data());
@@ -13742,7 +13687,7 @@ index bd0bf27..3eb6d70 100644
          }
  
          double trajectoryLength = cameraTrajectoryLength(poseBlockPtrs);
-@@ -1065,6 +1103,17 @@ void BundleAdjustmentCeres::createProblem(const sfmData::SfMData& sfmData, ERefi
+@@ -1040,6 +1078,17 @@ void BundleAdjustmentCeres::createProblem(const sfmData::SfMData& sfmData, ERefi
      // clear previously computed data
      resetProblem();
  
@@ -13760,7 +13705,7 @@ index bd0bf27..3eb6d70 100644
      // ensure we are not using incompatible options
      // REFINEINTRINSICS_OPTICALCENTER_ALWAYS and REFINEINTRINSICS_OPTICALCENTER_IF_ENOUGH_DATA cannot be used at the same time
      assert(!((refineOptions & REFINE_INTRINSICS_OPTICALOFFSET_ALWAYS) && (refineOptions & REFINE_INTRINSICS_OPTICALOFFSET_IF_ENOUGH_DATA)));
-@@ -1106,6 +1155,10 @@ void BundleAdjustmentCeres::resetProblem()
+@@ -1082,6 +1131,10 @@ void BundleAdjustmentCeres::resetProblem()
      _intrinsicObjects.clear();
      _distortionsBlocks.clear();
      _linearSolverOrdering.Clear();
@@ -13768,10 +13713,10 @@ index bd0bf27..3eb6d70 100644
 +    _cheshireIntrinsicGroup.clear();
 +    _cheshireRigGroup.clear();
 +    _cheshireOrdered.clear();  // cheshire: step 5p
- }
  
- void BundleAdjustmentCeres::updateFromSolution(sfmData::SfMData& sfmData, ERefineOptions refineOptions) const
-@@ -1197,7 +1250,11 @@ void BundleAdjustmentCeres::updateFromSolution(sfmData::SfMData& sfmData, ERefin
+     // the previous loss function (if any) was owned and released by the previous problem
+     _lossFunction = nullptr;
+@@ -1194,7 +1247,11 @@ void BundleAdjustmentCeres::updateFromSolution(sfmData::SfMData& sfmData, ERefin
      {
          for (const auto& [idLandmark, block] : _landmarksBlocks)
          {
@@ -13784,7 +13729,7 @@ index bd0bf27..3eb6d70 100644
  
              std::array<double, 3> lblock = block;
  
-@@ -1301,6 +1358,13 @@ ceres::CallbackReturnType BundleAdjustmentCeres::IterationInfos::operator()(cons
+@@ -1298,6 +1355,13 @@ ceres::CallbackReturnType BundleAdjustmentCeres::IterationInfos::operator()(cons
  bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions refineOptions)
  {
      ALICEVISION_LOG_INFO("BundleAdjustmentCeres::adjust start");
@@ -13798,9 +13743,9 @@ index bd0bf27..3eb6d70 100644
  
      std::vector<ceres::ResidualBlockId> landmarksBlockIds;
      std::vector<ceres::ResidualBlockId> temporalConstraintBlockIds;
-@@ -1309,13 +1373,46 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
+@@ -1305,13 +1369,46 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
+     // create problem
      ceres::Problem::Options problemOptions;
-     problemOptions.loss_function_ownership = ceres::DO_NOT_TAKE_OWNERSHIP;
      problemOptions.evaluation_callback = this;
 -    ceres::Problem problem(problemOptions);
 -    createProblem(sfmData, refineOptions, problem, landmarksBlockIds, temporalConstraintBlockIds);
@@ -13849,7 +13794,7 @@ index bd0bf27..3eb6d70 100644
      problem.Evaluate(evaluateOptions, &cost, NULL, NULL, NULL);
      ALICEVISION_LOG_INFO("landmarksBlocks cost : " << cost);
  
-@@ -1325,6 +1422,8 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
+@@ -1321,6 +1418,8 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
          problem.Evaluate(evaluateOptions, &cost, NULL, NULL, NULL);
          ALICEVISION_LOG_INFO("temporalConstraintBlocks cost : " << cost);
      }
@@ -13858,7 +13803,7 @@ index bd0bf27..3eb6d70 100644
  
      // configure a Bundle Adjustment engine and run it
      // make Ceres automatically detect the bundle structure.
-@@ -1335,10 +1434,133 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
+@@ -1331,10 +1430,133 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
      IterationInfos iterationInfos;
      options.callbacks.push_back(&iterationInfos);
  
@@ -13993,7 +13938,7 @@ index bd0bf27..3eb6d70 100644
      ALICEVISION_LOG_INFO("landmarksBlockIds : " << landmarksBlockIds.size());
      evaluateOptions.residual_blocks = landmarksBlockIds;
      problem.Evaluate(evaluateOptions, &cost, NULL, NULL, NULL);
-@@ -1350,6 +1572,8 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
+@@ -1346,6 +1568,8 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
          problem.Evaluate(evaluateOptions, &cost, NULL, NULL, NULL);
          ALICEVISION_LOG_INFO("temporalConstraintBlocks cost : " << cost);
      }
@@ -14002,7 +13947,7 @@ index bd0bf27..3eb6d70 100644
  
      // print summary
      if (_ceresOptions.summary)
-@@ -1365,6 +1589,7 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
+@@ -1361,6 +1585,7 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
      }
  
      // update input sfmData with the solution
@@ -14010,7 +13955,7 @@ index bd0bf27..3eb6d70 100644
      updateFromSolution(sfmData, refineOptions);
  
      // Info from surveys
-@@ -1378,6 +1603,16 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
+@@ -1374,6 +1599,16 @@ bool BundleAdjustmentCeres::adjust(sfmData::SfMData& sfmData, ERefineOptions ref
      _statistics.RMSEinitial = std::sqrt(summary.initial_cost / summary.num_residuals);
      _statistics.RMSEfinal = std::sqrt(summary.final_cost / summary.num_residuals);
  
@@ -14027,7 +13972,7 @@ index bd0bf27..3eb6d70 100644
      ALICEVISION_LOG_INFO("BundleAdjustmentCeres::adjust end");
  
      return true;
-@@ -1411,3 +1646,6 @@ void BundleAdjustmentCeres::PrepareForEvaluation(bool evaluate_jacobians, bool n
+@@ -1407,3 +1642,6 @@ void BundleAdjustmentCeres::PrepareForEvaluation(bool evaluate_jacobians, bool n
  
  }  // namespace sfm
  }  // namespace aliceVision
@@ -14035,7 +13980,7 @@ index bd0bf27..3eb6d70 100644
 +#include "aliceVision/sfm/bundle/persistent.inc"  // cheshire: step 5r
 +#include "aliceVision/sfm/bundle/direct.inc"  // cheshire: step 7e
 diff --git a/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.hpp b/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.hpp
-index ee14887..1a082f3 100644
+index 94a186c..ba28b4b 100644
 --- a/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.hpp
 +++ b/src/aliceVision/sfm/bundle/BundleAdjustmentCeres.hpp
 @@ -10,6 +10,7 @@
@@ -14043,10 +13988,10 @@ index ee14887..1a082f3 100644
  #include <aliceVision/alicevision_omp.hpp>
  #include <aliceVision/sfm/bundle/BundleAdjustment.hpp>
 +#include <aliceVision/sfm/deterministic.hpp>  // cheshire: step 5n
+ #include <aliceVision/sfm/bundle/costfunctions/meshIntersect.hpp>
  #include <aliceVision/sfm/LocalBundleAdjustmentGraph.hpp>
  #include <aliceVision/numeric/numeric.hpp>
- #include <aliceVision/sfmData/CameraPose.hpp>
-@@ -18,6 +19,7 @@
+@@ -19,6 +20,7 @@
  #include <ceres/ceres.h>
  
  #include <memory>
@@ -14054,7 +13999,7 @@ index ee14887..1a082f3 100644
  
  namespace aliceVision {
  
-@@ -54,6 +56,7 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
+@@ -56,6 +58,7 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
          unsigned int nbThreads;
          unsigned int maxNumIterations;
          bool useParametersOrdering = true;
@@ -14062,7 +14007,7 @@ index ee14887..1a082f3 100644
          bool summary = false;
          bool verbose = true;
          bool useFocalPrior = true;
-@@ -136,6 +139,7 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
+@@ -138,6 +141,7 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
       * @see BundleAdjustment::Adjust
       */
      bool adjust(sfmData::SfMData& sfmData, ERefineOptions refineOptions = REFINE_ALL);
@@ -14070,16 +14015,16 @@ index ee14887..1a082f3 100644
  
      virtual void PrepareForEvaluation(bool evaluate_jacobians, bool new_evaluation_point);
  
-@@ -284,7 +288,7 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
+@@ -298,7 +302,7 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
      double _fakeDistortionBlock;
      /// landmarks blocks wrapper
      /// block: 3d position(3)
 -    std::map<IndexT, std::array<double, 3>> _landmarksBlocks;
 +    cheshire::OrderedBlocks<std::array<double, 3>> _landmarksBlocks;  // cheshire (step 5n): one array, key order
+     /// planes tangent to the mesh at the mesh-based landmarks, used when their ray misses the mesh
+     std::map<IndexT, MeshTangentPlane> _meshTangentPlanes;
      /// rig sub-poses blocks wrapper
-     /// block: ceres angleAxis(3) + translation(3)
-     std::map<IndexT, std::map<IndexT, std::array<double, 6>>> _rigBlocks;
-@@ -292,6 +296,59 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
+@@ -308,6 +312,62 @@ class BundleAdjustmentCeres : public BundleAdjustment, ceres::EvaluationCallback
      /// hinted order for ceres to eliminate blocks when solving.
      /// note: this ceres parameter is built internally and must be reset on each call to the solver.
      ceres::ParameterBlockOrdering _linearSolverOrdering;
@@ -14114,6 +14059,9 @@ index ee14887..1a082f3 100644
 +        bool constant = false;
 +        std::vector<CheshireObs> obs;
 +    };
++    // its losses, Cheshire's: the problem does not own them (persistent.inc); declared first, so freed after it
++    std::unique_ptr<ceres::LossFunction> _cheshirePersistLoss;
++    std::map<double, std::unique_ptr<ceres::LossFunction>> _cheshirePersistScaledLosses;
 +    std::unique_ptr<ceres::Problem> _cheshireProblem;
 +    std::map<IndexT, CheshireLandmarkRec> _cheshireLandmarkRecs;
 +    std::size_t _cheshireSlab = 0;
@@ -14140,13 +14088,13 @@ index ee14887..1a082f3 100644
  
  }  // namespace sfm
 diff --git a/src/aliceVision/sfm/bundle/costfunctions/intrinsicsProject.hpp b/src/aliceVision/sfm/bundle/costfunctions/intrinsicsProject.hpp
-index 95ea7a3..33c4acf 100644
+index 6ec4628..34141ca 100644
 --- a/src/aliceVision/sfm/bundle/costfunctions/intrinsicsProject.hpp
 +++ b/src/aliceVision/sfm/bundle/costfunctions/intrinsicsProject.hpp
-@@ -33,6 +33,7 @@ class CostIntrinsicsProject : public ceres::CostFunction
-             }
+@@ -55,6 +55,7 @@ class CostIntrinsicsProject : public ceres::CostFunction
+             _target = measured.getCoordinates();
          }
-         
+ 
 +        mutable_parameter_block_sizes()->reserve(3);  // cheshire: step 5p
          mutable_parameter_block_sizes()->push_back(intrinsics->getParametersSize());
          mutable_parameter_block_sizes()->push_back(sizeDisto);
@@ -14187,7 +14135,7 @@ index 77a9de7..91f4749 100644
  
  }  // namespace sfm
 diff --git a/src/aliceVision/sfm/pipeline/expanding/DistanceWeighting.cpp b/src/aliceVision/sfm/pipeline/expanding/DistanceWeighting.cpp
-index 1f23958..5491985 100644
+index 8f4660c..1259587 100644
 --- a/src/aliceVision/sfm/pipeline/expanding/DistanceWeighting.cpp
 +++ b/src/aliceVision/sfm/pipeline/expanding/DistanceWeighting.cpp
 @@ -52,8 +52,10 @@ bool weightObservationsFromDistance(sfmData::SfMData & sfmData, size_t neighboor
@@ -14203,10 +14151,10 @@ index 1f23958..5491985 100644
  
          if (N == 0)
 diff --git a/src/aliceVision/sfm/pipeline/expanding/ExpansionChunk.cpp b/src/aliceVision/sfm/pipeline/expanding/ExpansionChunk.cpp
-index 08b266a..dd9af9d 100644
+index 700a424..5626c2d 100644
 --- a/src/aliceVision/sfm/pipeline/expanding/ExpansionChunk.cpp
 +++ b/src/aliceVision/sfm/pipeline/expanding/ExpansionChunk.cpp
-@@ -70,7 +70,8 @@ bool ExpansionChunk::process(sfmData::SfMData & sfmData, const track::TracksHand
+@@ -72,7 +72,8 @@ EChunkResult ExpansionChunk::process(sfmData::SfMData & sfmData, const track::Tr
      std::set<IndexT> addedViews;
  
      ALICEVISION_LOG_INFO("Resection start");
@@ -14216,62 +14164,8 @@ index 08b266a..dd9af9d 100644
      for (int i = 0; i < viewsChunk.size(); i++)
      {
          auto it = viewsChunk.begin();
-diff --git a/src/aliceVision/sfm/pipeline/expanding/ExpansionPolicyLegacy.cpp b/src/aliceVision/sfm/pipeline/expanding/ExpansionPolicyLegacy.cpp
-index f71dc5f..46e8c9e 100644
---- a/src/aliceVision/sfm/pipeline/expanding/ExpansionPolicyLegacy.cpp
-+++ b/src/aliceVision/sfm/pipeline/expanding/ExpansionPolicyLegacy.cpp
-@@ -4,6 +4,7 @@
- // v. 2.0. If a copy of the MPL was not distributed with this file,
- // You can obtain one at https://mozilla.org/MPL/2.0/.
- 
-+#include <aliceVision/depthMap/cuda/hip/cheshire/env.h>  // cheshire (step 6q): CHESHIRE_* switches
- #include <aliceVision/system/Logger.hpp>
- #include <aliceVision/sfm/pipeline/expanding/ExpansionPolicyLegacy.hpp>
- #include <aliceVision/stl/mapUtils.hpp>
-@@ -26,6 +27,25 @@ bool ExpansionPolicyLegacy::initialize(const sfmData::SfMData & sfmData)
-     return true;
- }
- 
-+// cheshire (step 10i): the next-best views ranked by score, then by view id, as 5n ranks the legacy engine's. The scores
-+// arrive from the parallel loop below in the order the threads finish, and std::sort left equal scores in that order, so
-+// which of them made a round's cutoff followed the threads: two runs of the False Door's SfMExpanding took different
-+// views into the same round and parted there. CHESHIRE_SFM_VIEW_TIEBREAK=0 for upstream's comparator (score only).
-+static bool cheshireViewTieBreak()
-+{
-+    static const bool v = ::cheshire::env::flag("CHESHIRE_SFM_VIEW_TIEBREAK", true);
-+    static const bool said = []() {
-+        if (v)
-+        {
-+            ALICEVISION_LOG_INFO("cheshire: next-best views ranked by score, then by view id "
-+                                 "(CHESHIRE_SFM_VIEW_TIEBREAK=0 for upstream's ties in the threads' order)");
-+        }
-+        return true;
-+    }();
-+    (void)said;
-+    return v;
-+}
-+
- bool ExpansionPolicyLegacy::process(const sfmData::SfMData & sfmData, const track::TracksHandler & tracksHandler)
- {
-     _selectedViews.clear();
-@@ -116,9 +136,14 @@ bool ExpansionPolicyLegacy::process(const sfmData::SfMData & sfmData, const trac
-     }
- 
-     //Sort views by decreasing scores
-+    const bool cheshireTieBreak = cheshireViewTieBreak();  // cheshire (step 10i)
-     std::sort(vscoring.begin(), vscoring.end(), 
--                [](const ViewScoring & v1, const ViewScoring & v2) 
-+                [cheshireTieBreak](const ViewScoring & v1, const ViewScoring & v2) 
-                 {
-+                    if (cheshireTieBreak && v1.score == v2.score)  // cheshire (step 10i): ties by view id
-+                    {
-+                        return v1.id < v2.id;
-+                    }
-                     return v1.score > v2.score;
-                 });
- 
 diff --git a/src/aliceVision/sfm/pipeline/expanding/ExpansionProcess.cpp b/src/aliceVision/sfm/pipeline/expanding/ExpansionProcess.cpp
-index 392c5ac..057b809 100644
+index 2397d9d..541514b 100644
 --- a/src/aliceVision/sfm/pipeline/expanding/ExpansionProcess.cpp
 +++ b/src/aliceVision/sfm/pipeline/expanding/ExpansionProcess.cpp
 @@ -7,6 +7,8 @@
@@ -14292,82 +14186,6 @@ index 392c5ac..057b809 100644
  
      _historyHandler->debrief(sfmData);
  
-diff --git a/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp b/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp
-index 6a8ae7a..2df6794 100644
---- a/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp
-+++ b/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp
-@@ -19,6 +19,7 @@
- 
- #include <aliceVision/numeric/projection.hpp>
- #include <aliceVision/camera/camera.hpp>
-+#include <aliceVision/sfm/deterministic.hpp>  // cheshire: step 9c
- 
- namespace aliceVision {
- namespace sfm {
-@@ -55,10 +56,25 @@ bool SfmTriangulation::process(
-     allInterestingViews.insert(validViews.begin(), validViews.end());
- 
- 
-+    // cheshire (step 9c): 5n's generator per task, for the new engine. Every track's LO-RANSAC drew from the caller's
-+    // one generator inside this OpenMP loop, so a track's samples followed thread timing and SfMExpanding differed from
-+    // run to run. Each track now draws from its own generator, derived from (the caller's seed, 2 = triangulation, the
-+    // track, this call's pass): the same samples on any thread and in any order. The seed is the caller's generator's
-+    // first draw, taken from a copy, so the caller's generator is left as it was. CHESHIRE_SFM_TASK_SEED=0 restores the
-+    // shared generator.
-+    unsigned cheshireSeed = 0;
-+    {
-+        std::mt19937 cheshireProbe = randomNumberGenerator;
-+        cheshireSeed = cheshireProbe();
-+    }
-+    const std::uint64_t cheshirePass = _cheshirePass++;
-+
-     #pragma omp parallel for
-     for(int pos = 0; pos < viewTracksVector.size(); pos++)
-     {
-         const std::size_t trackId = viewTracksVector[pos];
-+        std::mt19937 cheshireTaskGenerator = cheshire::taskGenerator(cheshireSeed, 2, trackId, cheshirePass);  // cheshire (step 9c)
-+        std::mt19937& cheshireGenerator = cheshire::taskSeedEnabled() ? cheshireTaskGenerator : randomNumberGenerator;
-         const track::Track& track = tracks.at(trackId);
- 
-         // Get all views observing the current track (Keeping their Id)
-@@ -87,14 +103,14 @@ bool SfmTriangulation::process(
-         {
-             if (_pointFetcherHandler)
-             {
--                if (!processTrackWithPointFetcher(sfmData, track, randomNumberGenerator, trackViewsFiltered, result))
-+                if (!processTrackWithPointFetcher(sfmData, track, cheshireGenerator, trackViewsFiltered, result))
-                 {
-                     continue;
-                 }
-             }
-             else 
-             {
--                if (!processTrackWithPrior(sfmData, track, randomNumberGenerator, trackViewsFiltered, result))
-+                if (!processTrackWithPrior(sfmData, track, cheshireGenerator, trackViewsFiltered, result))
-                 {
-                     continue;
-                 }
-@@ -102,7 +118,7 @@ bool SfmTriangulation::process(
-         }
-         else 
-         {
--            if (!processTrack(sfmData, track, randomNumberGenerator, trackViewsFiltered, result))
-+            if (!processTrack(sfmData, track, cheshireGenerator, trackViewsFiltered, result))
-             {
-                 continue;
-             }
-diff --git a/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.hpp b/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.hpp
-index 662b32a..187439b 100644
---- a/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.hpp
-+++ b/src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.hpp
-@@ -148,6 +148,7 @@ private:
- private:    
-     const size_t _minObservations;
-     const double _maxError;
-+    std::uint64_t _cheshirePass = 0;  // cheshire (step 9c): process()'s calls so far, the pass of its tracks' generators
- };
- 
- } // namespace sfm
 diff --git a/src/aliceVision/sfm/pipeline/regionsIO.cpp b/src/aliceVision/sfm/pipeline/regionsIO.cpp
 index 34b25de..ebb7a24 100644
 --- a/src/aliceVision/sfm/pipeline/regionsIO.cpp
@@ -14404,7 +14222,7 @@ index 34b25de..ebb7a24 100644
      {
  #pragma omp single nowait
 diff --git a/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp b/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp
-index 097f8c9..8b90f7c 100644
+index b20b551..3998a0f 100644
 --- a/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp
 +++ b/src/aliceVision/sfm/pipeline/sequential/ReconstructionEngine_sequentialSfM.cpp
 @@ -5,6 +5,10 @@
@@ -14958,17 +14776,7 @@ index 097f8c9..8b90f7c 100644
          // Compute an image score based on the number of matches to the 3D scene
          // and the repartition of these features in the image.
          std::size_t score = computeCandidateImageScore(viewId, vec_trackIdForResection);
-@@ -1010,7 +1270,8 @@ bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConn
- 
-     // Sort by the image score
-     std::sort(out_connectedViews.begin(), out_connectedViews.end(), [](const ViewConnectionScore& t1, const ViewConnectionScore& t2) {
--        return std::get<2>(t1) > std::get<2>(t2);
-+        // cheshire (step 5n): ties by view id, not by the order the threads finished in
-+        return std::get<2>(t1) != std::get<2>(t2) ? std::get<2>(t1) > std::get<2>(t2) : std::get<0>(t1) < std::get<0>(t2);
-     });
-     return !out_connectedViews.empty();
- }
-@@ -1493,18 +1754,13 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
+@@ -1495,18 +1755,13 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
      const aliceVision::track::TrackIdSet& set_tracksIds = _map_tracksPerView.at(viewId);
  
      // A2. intersects the track list with the reconstructed
@@ -14992,7 +14800,7 @@ index 097f8c9..8b90f7c 100644
  
      if (resectionData.tracksId.empty())
      {
-@@ -1545,19 +1801,24 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
+@@ -1547,19 +1802,24 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
      // C. Do the resectioning: compute the camera pose.
      ALICEVISION_LOG_INFO("[" << _sfmData.getValidViews().size() + 1 << "/" << _sfmData.getViews().size() << "] Robust Resection of view: " << viewId);
  
@@ -15019,7 +14827,7 @@ index 097f8c9..8b90f7c 100644
  
          os.str("");
          os << std::endl
-@@ -1568,7 +1829,7 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
+@@ -1570,7 +1830,7 @@ bool ReconstructionEngine_sequentialSfM::computeResection(const IndexT viewId, R
             << "- # points validated by robust estimation: " << resectionData.vec_inliers.size() << "<br>"
             << "- % points validated: " << resectionData.vec_inliers.size() / static_cast<float>(resectionData.featuresId.size()) << "<br>";
  
@@ -15028,7 +14836,7 @@ index 097f8c9..8b90f7c 100644
      }
  
      if (!bResection)
-@@ -1669,45 +1930,40 @@ void ReconstructionEngine_sequentialSfM::getTracksToTriangulate(const std::set<I
+@@ -1671,45 +1931,40 @@ void ReconstructionEngine_sequentialSfM::getTracksToTriangulate(const std::set<I
      std::set<IndexT> allTracksInNewViews;
      track::getTracksInImagesFast(newReconstructedViews, _map_tracksPerView, allTracksInNewViews);
  
@@ -15098,7 +14906,7 @@ index 097f8c9..8b90f7c 100644
      Pose3 pose;
      Mat34 P;
      Vec2 x;
-@@ -1716,27 +1972,49 @@ struct ObservationData
+@@ -1718,27 +1973,49 @@ struct ObservationData
      bool isEmpty() const { return cam == nullptr; }
  };
  
@@ -15156,9 +14964,9 @@ index 097f8c9..8b90f7c 100644
  }
  
  }  // namespace
-@@ -1756,6 +2034,15 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
-     std::vector<IndexT> setTracksId;  // <trackId>
-     std::transform(mapTracksToTriangulate.begin(), mapTracksToTriangulate.end(), std::inserter(setTracksId, setTracksId.begin()), stl::RetrieveKey());
+@@ -1761,6 +2038,15 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+     // Draw a base seed once, then seed one generator per track so the result does not depend on thread scheduling
+     const std::mt19937::result_type baseSeed = _randomNumberGenerator();
  
 +    // cheshire (step 7k, 0.3.7): each posed view's data once; each track's result in its own slot, applied below
 +    std::map<IndexT, CheshireViewData> cheshireViews;
@@ -15172,7 +14980,7 @@ index 097f8c9..8b90f7c 100644
  #pragma omp parallel for
      for (int i = 0; i < setTracksId.size(); i++)  // each track (already reconstructed or not)
      {
-@@ -1783,8 +2070,8 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1788,8 +2074,8 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
              IndexT I = *(observations.begin());
              IndexT J = *(observations.rbegin());
  
@@ -15183,7 +14991,7 @@ index 097f8c9..8b90f7c 100644
  
              if (oi.isEmpty() || oj.isEmpty())
              {
-@@ -1804,7 +2091,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1809,7 +2095,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
              const double& acThresholdI = (acThresholdItI != _map_ACThreshold.end()) ? acThresholdItI->second : 4.0;
              const double& acThresholdJ = (acThresholdItJ != _map_ACThreshold.end()) ? acThresholdItJ->second : 4.0;
  
@@ -15192,7 +15000,7 @@ index 097f8c9..8b90f7c 100644
                  oi.pose.depth(X_euclidean) < 0 || oj.pose.depth(X_euclidean) < 0 ||
                  oi.cam->residual(oi.pose, X_euclidean.homogeneous(), oi.x).norm() > acThresholdI ||
                  oj.cam->residual(oj.pose, X_euclidean.homogeneous(), oj.x).norm() > acThresholdJ)
-@@ -1825,7 +2112,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1830,7 +2116,7 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
                  int i = 0;
                  for (const IndexT& viewId : observations)
                  {
@@ -15201,19 +15009,7 @@ index 097f8c9..8b90f7c 100644
  
                      if (o.isEmpty())
                      {
-@@ -1842,7 +2129,10 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
-             Vec4 X_homogeneous = Vec4::Zero();
-             std::vector<std::size_t> inliersIndex;
- 
--            multiview::TriangulateNViewLORANSAC(features, Ps, _randomNumberGenerator, X_homogeneous, &inliersIndex, 8.0);
-+            // cheshire (step 5n): this track's own generator, the same on any thread
-+            std::mt19937 cheshireTaskGenerator = cheshire::taskGenerator(_cheshireSeed, 2, trackId, _resectionId);
-+            std::mt19937& cheshireGenerator = cheshire::taskSeedEnabled() ? cheshireTaskGenerator : _randomNumberGenerator;
-+            multiview::TriangulateNViewLORANSAC(features, Ps, cheshireGenerator, X_homogeneous, &inliersIndex, 8.0);
- 
-             homogeneousToEuclidean(X_homogeneous, X_euclidean);
- 
-@@ -1872,20 +2162,23 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
+@@ -1878,20 +2164,23 @@ void ReconstructionEngine_sequentialSfM::triangulateMultiViewsLORANSAC(SfMData&
                  const double scale = (_params.featureConstraint == EFeatureConstraint::BASIC) ? 0.0 : p.scale();
                  landmark.getObservations()[viewId] = Observation(x, track.featPerView.at(viewId).featureId, scale);
              }
@@ -15278,7 +15074,7 @@ index 9825380..5a40dec 100644
      // Data providers
  
 diff --git a/src/aliceVision/sfm/sfmFilters.cpp b/src/aliceVision/sfm/sfmFilters.cpp
-index 61c2c53..3ca477a 100644
+index 820d2b8..09d8e2a 100644
 --- a/src/aliceVision/sfm/sfmFilters.cpp
 +++ b/src/aliceVision/sfm/sfmFilters.cpp
 @@ -5,6 +5,7 @@
@@ -15289,7 +15085,7 @@ index 61c2c53..3ca477a 100644
  #include "sfmFilters.hpp"
  #include <aliceVision/sfmData/SfMData.hpp>
  #include <aliceVision/stl/stl.hpp>
-@@ -12,10 +13,156 @@
+@@ -12,10 +13,161 @@
  #include <aliceVision/sfm/bundle/BundleAdjustment.hpp>
  
  #include <iterator>
@@ -15397,8 +15193,9 @@ index 61c2c53..3ca477a 100644
 +}
 +
 +/// eraseUnstablePoses' count of each pose's observations on every core: one map per block of landmarks, added up. The
-+/// same integers; false, and nothing done, on one thread.
-+static bool cheshirePoseCounts(const sfmData::SfMData& sfmData, std::map<IndexT, IndexT>& posesCount)
++/// same integers; false, and nothing done, on one thread. A landmark with fewer than minObservationsPerSupportingLandmark
++/// observations supports no pose (AliceVision 3.4.0, b739e96), as in the loop it replaces.
++static bool cheshirePoseCounts(const sfmData::SfMData& sfmData, std::map<IndexT, IndexT>& posesCount, const IndexT minObservationsPerSupportingLandmark)
 +{
 +    const int threads = cheshireFilterThreads();
 +    if (threads < 2)
@@ -15416,6 +15213,8 @@ index 61c2c53..3ca477a 100644
 +        std::map<IndexT, IndexT>& part = parts[b];
 +        for (std::size_t i = lo; i < hi; ++i)
 +        {
++            if (landmarks[i]->getObservations().size() < minObservationsPerSupportingLandmark)
++                continue;
 +            for (const auto& [viewId, obs] : landmarks[i]->getObservations())
 +            {
 +                const IndexT poseId = sfmData.getView(viewId).getPoseId();
@@ -15431,6 +15230,8 @@ index 61c2c53..3ca477a 100644
 +    {
 +        for (const auto& [idLandmark, landmark] : sfmData.getLandmarks())
 +        {
++            if (landmark.getObservations().size() < minObservationsPerSupportingLandmark)
++                continue;
 +            for (const auto& [viewId, obs] : landmark.getObservations())
 +            {
 +                const auto it = serial.find(sfmData.getView(viewId).getPoseId());
@@ -15446,7 +15247,7 @@ index 61c2c53..3ca477a 100644
  IndexT removeOutliersWithPixelResidualError(sfmData::SfMData& sfmData,
                                              EFeatureConstraint featureConstraint,
                                              const double dThresholdPixel,
-@@ -24,11 +171,18 @@ IndexT removeOutliersWithPixelResidualError(sfmData::SfMData& sfmData,
+@@ -24,11 +176,18 @@ IndexT removeOutliersWithPixelResidualError(sfmData::SfMData& sfmData,
      IndexT outlierCount = 0;
      sfmData::Landmarks::iterator iterTracks = sfmData.getLandmarks().begin();
  
@@ -15465,11 +15266,11 @@ index 61c2c53..3ca477a 100644
          while (itObs != observations.end())
          {
              const sfmData::View* view = sfmData.getViews().at(itObs->first).get();
-@@ -178,6 +332,7 @@ bool eraseUnstablePoses(sfmData::SfMData& sfmData, const IndexT minPointsPerPose
+@@ -181,6 +340,7 @@ bool eraseUnstablePoses(sfmData::SfMData& sfmData,
      }
  
      // Count occurrence of the poses in the Landmark observations
-+    if (!cheshirePoseCounts(sfmData, posesCount))  // cheshire (step 10d): on every core, the same counts
++    if (!cheshirePoseCounts(sfmData, posesCount, minObservationsPerSupportingLandmark))  // cheshire (step 10d): on every core, the same counts
      for (const auto & [idLandmark, landmark] : landmarks)
      {
          const sfmData::Observations& observations = landmark.getObservations();
@@ -15628,10 +15429,10 @@ index 27a2bb3..9da7c7c 100644
      {
          const aliceVision::sfmData::Observations& observations = track.second.getObservations();
 diff --git a/src/aliceVision/sfmData/colorize.cpp b/src/aliceVision/sfmData/colorize.cpp
-index 0724197..6c5fcba 100644
+index c3b895d..81baf67 100644
 --- a/src/aliceVision/sfmData/colorize.cpp
 +++ b/src/aliceVision/sfmData/colorize.cpp
-@@ -15,6 +15,7 @@
+@@ -13,6 +13,7 @@
  
  #include <map>
  #include <random>
@@ -15639,7 +15440,7 @@ index 0724197..6c5fcba 100644
  #include <vector>
  #include <functional>
  namespace aliceVision {
-@@ -64,28 +65,27 @@ void colorizeTracks(SfMData& sfmData)
+@@ -62,28 +63,27 @@ void colorizeTracks(SfMData& sfmData)
      }
  
      // assign each landmark to a view
@@ -15684,6 +15485,18 @@ index 0724197..6c5fcba 100644
      }
  
      std::random_device randomDevice;
+diff --git a/src/aliceVision/system/cpu.cpp b/src/aliceVision/system/cpu.cpp
+index be49d5a..7fcdd66 100644
+--- a/src/aliceVision/system/cpu.cpp
++++ b/src/aliceVision/system/cpu.cpp
+@@ -5,6 +5,7 @@
+ // You can obtain one at https://mozilla.org/MPL/2.0/.
+ 
+ #include "cpu.hpp"
++#include "system.hpp"  // cheshire: step 3e - defines __WINDOWS__, which picks get_total_cpus() below
+ 
+ #ifdef __WINDOWS__
+     #include <windows.h>
 diff --git a/src/aliceVision/track/TracksBuilder.cpp b/src/aliceVision/track/TracksBuilder.cpp
 index 8f2d1c4..96fee8f 100644
 --- a/src/aliceVision/track/TracksBuilder.cpp
@@ -16227,10 +16040,10 @@ index 19425d0..c7a11f2 100644
  }  // namespace track
  }  // namespace aliceVision
 diff --git a/src/cmake/config.hpp.in b/src/cmake/config.hpp.in
-index 27e3ec0..027ba01 100644
+index 5e219c9..7f56ff6 100644
 --- a/src/cmake/config.hpp.in
 +++ b/src/cmake/config.hpp.in
-@@ -26,6 +26,11 @@
+@@ -28,6 +28,11 @@
  #define ALICEVISION_HAVE_CUDA() @ALICEVISION_HAVE_CUDA@
  #define ALICEVISION_HAVE_SYCL() @ALICEVISION_HAVE_SYCL@
  
@@ -16355,7 +16168,7 @@ index 0c2eec6..412d275 100644
      cmdline.add(optionalParams);
      if (!cmdline.execute(argc, argv))
 diff --git a/src/software/pipeline/main_featureMatching.cpp b/src/software/pipeline/main_featureMatching.cpp
-index cc6313f..827c645 100644
+index 16d97f9..8116a94 100644
 --- a/src/software/pipeline/main_featureMatching.cpp
 +++ b/src/software/pipeline/main_featureMatching.cpp
 @@ -24,6 +24,7 @@
@@ -16487,7 +16300,7 @@ index cc6313f..827c645 100644
      {
          case EGeometricFilterType::NO_FILTERING:
 diff --git a/src/software/pipeline/main_imageMatching.cpp b/src/software/pipeline/main_imageMatching.cpp
-index a3a04a0..51e9df2 100644
+index c598871..9bd3258 100644
 --- a/src/software/pipeline/main_imageMatching.cpp
 +++ b/src/software/pipeline/main_imageMatching.cpp
 @@ -4,6 +4,7 @@
@@ -16498,7 +16311,7 @@ index a3a04a0..51e9df2 100644
  #include <aliceVision/sfmData/SfMData.hpp>
  #include <aliceVision/sfmDataIO/sfmDataIO.hpp>
  #include <aliceVision/matchingImageCollection/ImagePairListIO.hpp>
-@@ -27,6 +28,9 @@
+@@ -26,6 +27,9 @@
  #include <string>
  #include <set>
  #include <chrono>
@@ -16508,7 +16321,7 @@ index a3a04a0..51e9df2 100644
  
  // These constants define the current software version.
  // They must be updated when the command line is changed.
-@@ -40,6 +44,102 @@ using namespace aliceVision::imageMatching;
+@@ -39,6 +43,102 @@ using namespace aliceVision::imageMatching;
  namespace po = boost::program_options;
  namespace fs = std::filesystem;
  
@@ -16611,7 +16424,7 @@ index a3a04a0..51e9df2 100644
  int aliceVision_main(int argc, char** argv)
  {
      // command-line parameters
-@@ -125,7 +225,7 @@ int aliceVision_main(int argc, char** argv)
+@@ -124,7 +224,7 @@ int aliceVision_main(int argc, char** argv)
          ("removeDuplicates", po::value<bool>(&removeDuplicates)->default_value(removeDuplicates), "Do we remove views from A if they belong to B ?");
      // clang-format on
  
@@ -16620,7 +16433,7 @@ index a3a04a0..51e9df2 100644
                      "For that, we use the image retrieval techniques to find images that share content without "
                      "the cost of resolving all feature matches in detail. The ambition is to simplify the image in "
                      "a compact image descriptor which allows to compute the distance between all images descriptors efficiently.\n"
-@@ -287,6 +387,19 @@ int aliceVision_main(int argc, char** argv)
+@@ -292,6 +392,19 @@ int aliceVision_main(int argc, char** argv)
          }
      }
  
@@ -16641,7 +16454,7 @@ index a3a04a0..51e9df2 100644
      const auto basePath = fs::path(outputFile).parent_path();
      if (!basePath.empty() && !utils::exists(basePath))
 diff --git a/src/software/pipeline/main_incrementalSfM.cpp b/src/software/pipeline/main_incrementalSfM.cpp
-index cfbdfe8..7abafc1 100644
+index 3a13907..7c5b07a 100644
 --- a/src/software/pipeline/main_incrementalSfM.cpp
 +++ b/src/software/pipeline/main_incrementalSfM.cpp
 @@ -5,6 +5,7 @@
@@ -16652,7 +16465,7 @@ index cfbdfe8..7abafc1 100644
  #include <aliceVision/sfmData/SfMData.hpp>
  #include <aliceVision/alicevision_omp.hpp>
  #include <aliceVision/sfmDataIO/sfmDataIO.hpp>
-@@ -24,9 +25,17 @@
+@@ -23,9 +24,17 @@
  
  #include <boost/program_options.hpp>
  
@@ -16669,8 +16482,8 @@ index cfbdfe8..7abafc1 100644
 +
  // These constants define the current software version.
  // They must be updated when the command line is changed.
- #define ALICEVISION_SOFTWARE_VERSION_MAJOR 2
-@@ -42,6 +51,18 @@ using namespace aliceVision::sfm;
+ #define ALICEVISION_SOFTWARE_VERSION_MAJOR 3
+@@ -41,6 +50,18 @@ using namespace aliceVision::sfm;
  
  int aliceVision_main(int argc, char** argv)
  {
@@ -16689,7 +16502,7 @@ index cfbdfe8..7abafc1 100644
      // command-line parameters
      std::string sfmDataFilename;
      std::vector<std::string> featuresFolders;
-@@ -166,7 +187,7 @@ int aliceVision_main(int argc, char** argv)
+@@ -165,7 +186,7 @@ int aliceVision_main(int argc, char** argv)
           "If set to true, the current state of the scene will be dumped as an SfMData file every 3 resections.");
      // clang-format on
  
@@ -16698,7 +16511,7 @@ index cfbdfe8..7abafc1 100644
                      "This program performs incremental SfM (Initial Pair Essential + Resection).\n"
                      "AliceVision incrementalSfM");
  
-@@ -180,6 +201,17 @@ int aliceVision_main(int argc, char** argv)
+@@ -179,6 +200,17 @@ int aliceVision_main(int argc, char** argv)
      // set maxThreads
      HardwareContext hwc = cmdline.getHardwareContext();
      omp_set_num_threads(hwc.getMaxThreads());
@@ -16716,7 +16529,7 @@ index cfbdfe8..7abafc1 100644
  
      const double defaultLoRansacLocalizationError = 4.0;
      if (!robustEstimation::adjustRobustEstimatorThreshold(
-@@ -188,6 +220,17 @@ int aliceVision_main(int argc, char** argv)
+@@ -187,6 +219,17 @@ int aliceVision_main(int argc, char** argv)
          return EXIT_FAILURE;
      }
  
@@ -16734,7 +16547,7 @@ index cfbdfe8..7abafc1 100644
      // load input SfMData scene
      sfmData::SfMData sfmData;
      if (!sfmDataIO::load(sfmData, sfmDataFilename, sfmDataIO::ESfMData::ALL))
-@@ -195,6 +238,7 @@ int aliceVision_main(int argc, char** argv)
+@@ -194,6 +237,7 @@ int aliceVision_main(int argc, char** argv)
          ALICEVISION_LOG_ERROR("The input SfMData file '" + sfmDataFilename + "' cannot be read.");
          return EXIT_FAILURE;
      }
@@ -16742,7 +16555,7 @@ index cfbdfe8..7abafc1 100644
  
      // lock scene previously reconstructed
      if (lockScenePreviouslyReconstructed)
-@@ -224,6 +268,7 @@ int aliceVision_main(int argc, char** argv)
+@@ -223,6 +267,7 @@ int aliceVision_main(int argc, char** argv)
          ALICEVISION_LOG_ERROR("Invalid features.");
          return EXIT_FAILURE;
      }
@@ -16750,7 +16563,7 @@ index cfbdfe8..7abafc1 100644
  
      // matches reading
      matching::PairwiseMatches pairwiseMatches;
-@@ -233,6 +278,7 @@ int aliceVision_main(int argc, char** argv)
+@@ -232,6 +277,7 @@ int aliceVision_main(int argc, char** argv)
          ALICEVISION_LOG_ERROR("Unable to load matches.");
          return EXIT_FAILURE;
      }
@@ -16758,7 +16571,7 @@ index cfbdfe8..7abafc1 100644
  
      if (extraInfoFolder.empty())
          extraInfoFolder = fs::path(outputSfM).parent_path().string();
-@@ -289,11 +335,13 @@ int aliceVision_main(int argc, char** argv)
+@@ -288,11 +334,13 @@ int aliceVision_main(int argc, char** argv)
      sfmEngine.setFeatures(&featuresPerView);
      sfmEngine.setMatches(&pairwiseMatches);
  
@@ -16772,7 +16585,7 @@ index cfbdfe8..7abafc1 100644
  
      // Mimic sfmTransform "EAlignmentMethod::AUTO"
      if (useAutoTransform)
-@@ -310,6 +358,7 @@ int aliceVision_main(int argc, char** argv)
+@@ -309,6 +357,7 @@ int aliceVision_main(int argc, char** argv)
          sfm::computeNewCoordinateSystemGroundAuto(sfmEngine.getSfMData(), t);
          sfm::applyTransform(sfmEngine.getSfMData(), 1.0, Eigen::Matrix3d::Identity(), t);
      }
@@ -16780,7 +16593,7 @@ index cfbdfe8..7abafc1 100644
  
      // set featuresFolders and matchesFolders relative paths
      {
-@@ -323,13 +372,16 @@ int aliceVision_main(int argc, char** argv)
+@@ -322,13 +371,16 @@ int aliceVision_main(int argc, char** argv)
      {
          sfmEngine.colorize();
      }
@@ -16797,7 +16610,7 @@ index cfbdfe8..7abafc1 100644
  
      // export to disk computed scene (data & visualizable results)
      ALICEVISION_LOG_INFO("Export SfMData to disk: " + outputSfM);
-@@ -343,6 +395,11 @@ int aliceVision_main(int argc, char** argv)
+@@ -342,6 +394,11 @@ int aliceVision_main(int argc, char** argv)
          sfmDataIO::save(
            sfmEngine.getSfMData(), outputSfMViewsAndPoses, sfmDataIO::ESfMData(sfmDataIO::VIEWS | sfmDataIO::EXTRINSICS | sfmDataIO::INTRINSICS));
  
@@ -16810,7 +16623,7 @@ index cfbdfe8..7abafc1 100644
                                                            << "\t- # input images: " << sfmEngine.getSfMData().getViews().size() << std::endl
                                                            << "\t- # cameras calibrated: " << sfmEngine.getSfMData().getValidViews().size()
 diff --git a/src/software/pipeline/main_meshing.cpp b/src/software/pipeline/main_meshing.cpp
-index 4fe193b..0145801 100644
+index 1ceaad8..645065e 100644
 --- a/src/software/pipeline/main_meshing.cpp
 +++ b/src/software/pipeline/main_meshing.cpp
 @@ -4,6 +4,7 @@
@@ -16982,7 +16795,7 @@ index 4fe193b..0145801 100644
                      fuseCut::Mesher mesher(mp, pc, tetrahedralization, gfiller.getCellsStatus());
                      mesher.graphCutPostProcessing(&hexah[0]);
 diff --git a/src/software/pipeline/main_prepareDenseScene.cpp b/src/software/pipeline/main_prepareDenseScene.cpp
-index a37cb29..41d44ce 100644
+index c7ce0a9..df8c4bf 100644
 --- a/src/software/pipeline/main_prepareDenseScene.cpp
 +++ b/src/software/pipeline/main_prepareDenseScene.cpp
 @@ -4,6 +4,9 @@
@@ -16993,15 +16806,16 @@ index a37cb29..41d44ce 100644
 +#include <cstdlib>  // cheshire
 +#include <algorithm>
  #include <aliceVision/sfmData/SfMData.hpp>
- #include <aliceVision/alicevision_omp.hpp>
  #include <aliceVision/sfmDataIO/sfmDataIO.hpp>
-@@ -17,6 +20,30 @@
- #include <aliceVision/config.hpp>
+ #include <aliceVision/image/Image.hpp>
+@@ -15,6 +18,31 @@
+ #include <aliceVision/utils/filesIO.hpp>
  #include <aliceVision/sfmDataIO/viewIO.hpp>
  #include <aliceVision/camera/cameraUndistortImage.hpp>
 +#include <aliceVision/image/cheshireExr.hpp>  // cheshire: step 8f
 +#include <aliceVision/image/cheshireUndistort.hpp>  // cheshire: step 8g
 +#include <atomic>   // cheshire: CHESHIRE_PDS_PROFILE
++#include <aliceVision/alicevision_omp.hpp>  // omp_get_max_threads; 3.4.0 (2472357) dropped the file's own include
 +#include <chrono>
 +#include <cstdio>
 +#include <cstdlib>
@@ -17026,7 +16840,7 @@ index a37cb29..41d44ce 100644
  
  #include <boost/program_options.hpp>
  
-@@ -45,6 +72,32 @@ using namespace aliceVision::sfmDataIO;
+@@ -42,6 +70,32 @@ using namespace aliceVision::sfmDataIO;
  namespace po = boost::program_options;
  namespace fs = std::filesystem;
  
@@ -17059,7 +16873,7 @@ index a37cb29..41d44ce 100644
  template<class ImageT, class MaskFuncT>
  void process(const std::string& dstColorImage,
               const IntrinsicBase* cam,
-@@ -55,7 +108,11 @@ void process(const std::string& dstColorImage,
+@@ -52,7 +106,11 @@ void process(const std::string& dstColorImage,
               MaskFuncT&& maskFunc)
  {
      ImageT image, image_ud;
@@ -17071,7 +16885,7 @@ index a37cb29..41d44ce 100644
  
      // exposure correction
      if (evCorrection)
-@@ -70,6 +127,7 @@ void process(const std::string& dstColorImage,
+@@ -67,6 +125,7 @@ void process(const std::string& dstColorImage,
  
      // mask
      maskFunc(image);
@@ -17079,7 +16893,7 @@ index a37cb29..41d44ce 100644
  
      // undistort
      if (cam->isValid() && cam->hasDistortion())
-@@ -78,11 +136,14 @@ void process(const std::string& dstColorImage,
+@@ -75,11 +134,14 @@ void process(const std::string& dstColorImage,
          using Pix = typename ImageT::Tpixel;
          Pix pixZero(Pix::Zero());
          UndistortImage(image, cam, image_ud, pixZero);
@@ -17096,9 +16910,9 @@ index a37cb29..41d44ce 100644
      }
  }
  
-@@ -132,7 +193,10 @@ bool prepareDenseScene(const SfMData& sfmData,
-     const double medianCameraExposure = sfmData.getMedianCameraExposureSetting().getExposure();
-     ALICEVISION_LOG_INFO("Median Camera Exposure: " << medianCameraExposure << ", Median EV: " << std::log2(1.0 / medianCameraExposure));
+@@ -131,7 +193,10 @@ bool prepareDenseScene(const SfMData& sfmData,
+     const double medianEV = (medianCameraExposure > 0.0) ? std::log2(1.0 / medianCameraExposure) : 0.0;
+     ALICEVISION_LOG_INFO("Median Camera Exposure: " << medianCameraExposure << ", Median EV: " << medianEV);
  
 -#pragma omp parallel for num_threads(3)
 +    // cheshire: one image per thread on every core (upstream: three threads); CHESHIRE_PDS_THREADS overrides
@@ -17108,7 +16922,7 @@ index a37cb29..41d44ce 100644
      for (int i = 0; i < viewIds.size(); ++i)
      {
          auto itView = viewIds.begin();
-@@ -335,7 +399,7 @@ int aliceVision_main(int argc, char* argv[])
+@@ -337,7 +402,7 @@ int aliceVision_main(int argc, char* argv[])
           "Correct exposure value.");
      // clang-format on
  
@@ -17118,10 +16932,10 @@ index a37cb29..41d44ce 100644
      cmdline.add(optionalParams);
      if (!cmdline.execute(argc, argv))
 diff --git a/src/software/pipeline/main_relativePoseEstimating.cpp b/src/software/pipeline/main_relativePoseEstimating.cpp
-index 744e90d..70898ab 100644
+index 201a8d9..4646ff0 100644
 --- a/src/software/pipeline/main_relativePoseEstimating.cpp
 +++ b/src/software/pipeline/main_relativePoseEstimating.cpp
-@@ -457,5 +457,7 @@ int aliceVision_main(int argc, char** argv)
+@@ -470,5 +470,7 @@ int aliceVision_main(int argc, char** argv)
  
      of.close();
  
@@ -17130,10 +16944,10 @@ index 744e90d..70898ab 100644
      return EXIT_SUCCESS;
  }
 diff --git a/src/software/pipeline/main_sfmBootstrapping.cpp b/src/software/pipeline/main_sfmBootstrapping.cpp
-index 6e171db..dc3fe68 100644
+index 4ec7ad4..a4c5963 100644
 --- a/src/software/pipeline/main_sfmBootstrapping.cpp
 +++ b/src/software/pipeline/main_sfmBootstrapping.cpp
-@@ -392,11 +392,12 @@ int aliceVision_main(int argc, char** argv)
+@@ -397,11 +397,12 @@ int aliceVision_main(int argc, char** argv)
      requiredParams.add_options()
      ("input,i", po::value<std::string>(&sfmDataFilename)->required(), "SfMData file.")
      ("output,o", po::value<std::string>(&sfmDataOutputFilename)->required(), "SfMData output file.")
@@ -17147,7 +16961,7 @@ index 6e171db..dc3fe68 100644
      ("pairs", po::value<std::string>(&pairsDirectory)->default_value(pairsDirectory), "Path to the pairs directory.")
      ("outputViewsAndPoses", po::value<std::string>(&outputSfMViewsAndPoses)->default_value(outputSfMViewsAndPoses), "Path to the output SfMData file (with only views and poses).")
      ("minAngleSoftInitialPair", po::value<double>(&minAngleSoft)->default_value(minAngleSoft), "Minimum angle for the initial pair (Score is downgraded heavily if angle is under this value).")
-@@ -419,6 +420,12 @@ int aliceVision_main(int argc, char** argv)
+@@ -425,6 +426,12 @@ int aliceVision_main(int argc, char** argv)
      HardwareContext hwc = cmdline.getHardwareContext();
      omp_set_num_threads(hwc.getMaxThreads());
  
@@ -17174,10 +16988,10 @@ index a8714f8..1cf26df 100644
      cmdline.add(requiredParams);
      cmdline.add(optionalParams);
 diff --git a/src/software/pipeline/main_tracksBuilding.cpp b/src/software/pipeline/main_tracksBuilding.cpp
-index 4db34bb..d318833 100644
+index ce75554..8dde7de 100644
 --- a/src/software/pipeline/main_tracksBuilding.cpp
 +++ b/src/software/pipeline/main_tracksBuilding.cpp
-@@ -145,6 +145,8 @@ int aliceVision_main(int argc, char** argv)
+@@ -144,6 +144,8 @@ int aliceVision_main(int argc, char** argv)
      std::ofstream of(tracksFilename);
      of << boost::json::serialize(jv);
      of.close();
@@ -17187,7 +17001,7 @@ index 4db34bb..d318833 100644
      ///////// Statistics
  
 diff --git a/src/software/utils/main_exportImages.cpp b/src/software/utils/main_exportImages.cpp
-index 8eeebe4..9e9b886 100644
+index a65afca..79a3dd1 100644
 --- a/src/software/utils/main_exportImages.cpp
 +++ b/src/software/utils/main_exportImages.cpp
 @@ -4,6 +4,7 @@
@@ -17196,9 +17010,9 @@ index 8eeebe4..9e9b886 100644
  
 +#include <aliceVision/depthMap/cuda/hip/cheshire/env.h>  // cheshire (step 6q): CHESHIRE_* switches
  #include <aliceVision/sfmData/SfMData.hpp>
- #include <aliceVision/alicevision_omp.hpp>
  #include <aliceVision/sfmDataIO/sfmDataIO.hpp>
-@@ -15,6 +16,16 @@
+ #include <aliceVision/cmdline/cmdline.hpp>
+@@ -14,6 +15,17 @@
  #include <aliceVision/image/Sampler.hpp>
  #include <aliceVision/image/remap.hpp>
  #include <aliceVision/camera/IntrinsicScaleOffsetDisto.hpp>
@@ -17210,12 +17024,13 @@ index 8eeebe4..9e9b886 100644
 +#include <atomic>  // cheshire: step 9i
 +#include <chrono>  // cheshire
 +#include <cstdio>  // cheshire
++#include <aliceVision/alicevision_omp.hpp>  // cheshire
 +#include <memory>  // cheshire
 +#include <tuple>  // cheshire
  #include <boost/program_options.hpp>
  
  // These constants define the current software version.
-@@ -79,6 +90,43 @@ oiio::ROI convertRodToRoi(const camera::IntrinsicBase & intrinsic, const oiio::R
+@@ -78,6 +90,43 @@ oiio::ROI convertRodToRoi(const camera::IntrinsicBase & intrinsic, const oiio::R
      return roi;
  }
  
@@ -17259,7 +17074,7 @@ index 8eeebe4..9e9b886 100644
  template<typename T>
  void ImageIntrinsicsTransform(const image::Image<T>& imageIn,
                      const camera::IntrinsicBase & intrinsicSource,
-@@ -99,20 +147,38 @@ void ImageIntrinsicsTransform(const image::Image<T>& imageIn,
+@@ -98,20 +147,38 @@ void ImageIntrinsicsTransform(const image::Image<T>& imageIn,
          yOffset = roi.ybegin;
      }
  
@@ -17308,7 +17123,7 @@ index 8eeebe4..9e9b886 100644
  
      remapInter(imageIn, map, fillcolor, image_ud);
  }
-@@ -190,6 +256,50 @@ void ImageRemoveDistortion(const image::Image<T>& imageIn,
+@@ -189,6 +256,50 @@ void ImageRemoveDistortion(const image::Image<T>& imageIn,
      }
  }
  
@@ -17359,7 +17174,7 @@ index 8eeebe4..9e9b886 100644
  /**
   * @Brief process an image such that they appear captured by a new virtual intrinsic
   * @param dstFileName the image output file name
-@@ -221,6 +331,8 @@ bool processImage(const std::string& dstFileName,
+@@ -220,6 +331,8 @@ bool processImage(const std::string& dstFileName,
  {
      image::Image<image::RGBAfColor> image;
      image::Image<image::RGBAfColor> image_ud;
@@ -17368,7 +17183,7 @@ index 8eeebe4..9e9b886 100644
  
      oiio::ParamValueList metadata;
      try 
-@@ -252,6 +364,8 @@ bool processImage(const std::string& dstFileName,
+@@ -251,6 +364,8 @@ bool processImage(const std::string& dstFileName,
      }
  
  
@@ -17377,7 +17192,7 @@ index 8eeebe4..9e9b886 100644
      //Applying optional external mask to image
      image::Image<unsigned char> mask;
      if (tryLoadMask(&mask, masksFolders, viewId, srcFileName, maskExtension))
-@@ -283,6 +397,7 @@ bool processImage(const std::string& dstFileName,
+@@ -282,6 +397,7 @@ bool processImage(const std::string& dstFileName,
          }
      }
  
@@ -17385,7 +17200,7 @@ index 8eeebe4..9e9b886 100644
      oiio::ROI roi, rod;
      if (exportFullRod)
      {
-@@ -304,12 +419,17 @@ bool processImage(const std::string& dstFileName,
+@@ -303,12 +419,17 @@ bool processImage(const std::string& dstFileName,
          ImageRemoveDistortion(image, sourceIntrinsic, outputIntrinsic, image_ud, image::RGBAfColor(0.0), rod);
      }
  
@@ -17403,7 +17218,7 @@ index 8eeebe4..9e9b886 100644
      }
      catch (...)
      {
-@@ -320,6 +440,67 @@ bool processImage(const std::string& dstFileName,
+@@ -319,6 +440,67 @@ bool processImage(const std::string& dstFileName,
      return true;
  }
  
@@ -17471,7 +17286,7 @@ index 8eeebe4..9e9b886 100644
  /**
   * @Brief process a set of images such that they appear captured by a new virtual intrinsic
   * @param input the original sfmData to parse
-@@ -350,7 +531,16 @@ bool process(const sfmData::SfMData & input,
+@@ -349,7 +531,16 @@ bool process(const sfmData::SfMData & input,
      // for exposure correction
      const double medianCameraExposure = input.getMedianCameraExposureSetting().getExposure(); 
  

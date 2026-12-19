@@ -243,8 +243,11 @@ inline IndexT removeOutliersWithAngleErrorOn(sfmData::SfMData& sfmData, const do
 }
 
 // The number of observations that hang off a pose's views, through the tracks-per-view index -
-// what eraseUnstablePoses counts by walking every landmark (sfmFilters.cpp:161-232).
-inline IndexT poseObservationCount(const sfmData::SfMData& sfmData, const track::TracksPerView& tracksPerView, IndexT poseId)
+// what eraseUnstablePoses counts by walking every landmark (sfmFilters.cpp:161-271). A landmark with fewer than
+// minObservationsPerSupportingLandmark observations supports no pose (AliceVision 3.4.0; the sequential engine
+// passes the default, 1, which no landmark holding this view's observation falls under).
+inline IndexT poseObservationCount(const sfmData::SfMData& sfmData, const track::TracksPerView& tracksPerView, IndexT poseId,
+                                   const IndexT minObservationsPerSupportingLandmark = 1)
 {
     IndexT count = 0;
     const sfmData::Landmarks& landmarks = sfmData.getLandmarks();
@@ -258,7 +261,8 @@ inline IndexT poseObservationCount(const sfmData::SfMData& sfmData, const track:
         for (const std::size_t trackId : it->second)
         {
             const auto lm = landmarks.find(static_cast<IndexT>(trackId));
-            if (lm != landmarks.end() && lm->second.getObservations().find(viewId) != lm->second.getObservations().end())
+            if (lm != landmarks.end() && lm->second.getObservations().size() >= minObservationsPerSupportingLandmark &&
+                lm->second.getObservations().find(viewId) != lm->second.getObservations().end())
                 ++count;
         }
     }
@@ -364,9 +368,49 @@ inline IndexT removeOutliersWithPixelResidualErrorAll(sfmData::SfMData& sfmData,
     return outlierCount;
 }
 
-// eraseUnstablePoses (sfmFilters.cpp:161-232): the observations per pose counted on every core (integer counts, the
+// The pose ids in use before a removal pass (AliceVision 3.4.0, eraseUnstablePoses): the poses and every view's pose id,
+// so that a rig view detached from an erased pose gets an id nothing else uses
+inline std::set<IndexT> usedPoseIds(const sfmData::SfMData& sfmData)
+{
+    std::set<IndexT> used;
+    for (auto it = sfmData.getPoses().begin(); it != sfmData.getPoses().end(); ++it)
+        used.insert(it->first);
+    for (const auto& [viewId, view] : sfmData.getViews())
+        used.insert(view->getPoseId());
+    return used;
+}
+
+// eraseUnstablePoses' removal of one pose (sfmFilters.cpp:243-268, AliceVision 3.4.0): the pose, and each of its views
+// detached from a rig with a pose id of its own (the view id unless taken, then the next free one)
+inline void erasePoseAsUpstream(sfmData::SfMData& sfmData, IndexT idPose, std::set<IndexT>& used, std::set<IndexT>* outRemovedViewsId)
+{
+    sfmData.erasePose(idPose, true);  // no throw
+    for (auto& [viewId, view] : sfmData.getViews())
+    {
+        if (view->getPoseId() == idPose)
+        {
+            if (view->isPartOfRig())
+            {
+                IndexT newPoseId = viewId;
+                if (newPoseId != idPose)
+                {
+                    while (used.count(newPoseId) > 0)
+                        ++newPoseId;
+                }
+                used.insert(newPoseId);
+                view->setPoseId(newPoseId);
+                view->setIndependantPose(true);
+            }
+            if (outRemovedViewsId != NULL)
+                outRemovedViewsId->insert(viewId);
+        }
+    }
+}
+
+// eraseUnstablePoses (sfmFilters.cpp:161-271): the observations per pose counted on every core (integer counts, the
 // same in any order), then the same removal
-inline bool eraseUnstablePosesAll(sfmData::SfMData& sfmData, const IndexT minPointsPerPose, std::set<IndexT>* outRemovedViewsId)
+inline bool eraseUnstablePosesAll(sfmData::SfMData& sfmData, const IndexT minPointsPerPose, std::set<IndexT>* outRemovedViewsId,
+                                  const IndexT minObservationsPerSupportingLandmark = 1)
 {
     IndexT removedElements = 0;
     const sfmData::Landmarks& landmarks = sfmData.getLandmarks();
@@ -402,12 +446,17 @@ inline bool eraseUnstablePosesAll(sfmData::SfMData& sfmData, const IndexT minPoi
         std::vector<IndexT> local(static_cast<std::size_t>(S), 0);
 #pragma omp for schedule(static)
         for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(all.size()); ++i)
+        {
+            // a landmark seen by too few views does not support their poses (AliceVision 3.4.0)
+            if (all[static_cast<std::size_t>(i)]->getObservations().size() < minObservationsPerSupportingLandmark)
+                continue;
             for (const auto& [viewId, obs] : all[static_cast<std::size_t>(i)]->getObservations())
             {
                 const int s = viewSlot.at(viewId);
                 if (s >= 0)
                     ++local[static_cast<std::size_t>(s)];
             }
+        }
 #pragma omp critical
         for (int s = 0; s < S; ++s)
             total[static_cast<std::size_t>(s)] += local[static_cast<std::size_t>(s)];
@@ -415,31 +464,15 @@ inline bool eraseUnstablePosesAll(sfmData::SfMData& sfmData, const IndexT minPoi
     for (auto& [poseId, count] : posesCount)
         count = total[static_cast<std::size_t>(poseSlot.at(poseId))];
 
+    // Pose ids in use, so that detached rig views do not get a pose id already used elsewhere
+    std::set<IndexT> used = usedPoseIds(sfmData);
+
     // If usage count is smaller than the threshold, remove the Pose
     for (const auto& [idPose, count] : posesCount)
     {
         if (count < minPointsPerPose)
         {
-            sfmData.erasePose(idPose, true);  // no throw
-
-            for (auto& [viewId, view] : sfmData.getViews())
-            {
-                if (view->getPoseId() == idPose)
-                {
-                    if (view->isPartOfRig())
-                    {
-                        // the pose is now independant
-                        view->setPoseId(idPose);
-                        view->setIndependantPose(true);
-                    }
-
-                    // add view id to the removedViewsId set
-                    if (outRemovedViewsId != NULL)
-                    {
-                        outRemovedViewsId->insert(viewId);
-                    }
-                }
-            }
+            erasePoseAsUpstream(sfmData, idPose, used, outRemovedViewsId);
             ++removedElements;
         }
     }
@@ -452,34 +485,34 @@ inline bool eraseUnstablePosesAll(sfmData::SfMData& sfmData, const IndexT minPoi
     return removedElements > 0;
 }
 
-// eraseUnstablePosesAndObservations (sfmFilters.cpp:293-321) with eraseUnstablePosesAll; the passes after a pose went
-// (rare) are upstream's
+// eraseUnstablePosesAndObservations (sfmFilters.cpp:324-350, AliceVision 3.4.0) with eraseUnstablePosesAll; the passes
+// after a pose went (rare) are upstream's. 3.4.0 loops while either erasure removed something (before, the second's
+// result overwrote the first's) and returns whether a pose went.
 inline bool eraseUnstablePosesAndObservationsAll(sfmData::SfMData& sfmData,
                                                  const IndexT minPointsPerPose,
                                                  const IndexT minPointsPerLandmark,
-                                                 std::set<IndexT>* outRemovedViewsId)
+                                                 std::set<IndexT>* outRemovedViewsId,
+                                                 const IndexT minObservationsPerSupportingLandmark = 1)
 {
-    bool removedContent = false;
     bool removedPoses = false;
-    bool removedObservations = false;
+    bool removedContent = false;
     do
     {
         removedContent = false;
-        if (eraseUnstablePosesAll(sfmData, minPointsPerPose, outRemovedViewsId))
+        if (eraseUnstablePosesAll(sfmData, minPointsPerPose, outRemovedViewsId, minObservationsPerSupportingLandmark))
         {
             removedPoses = true;
-            removedContent = eraseObservationsWithMissingPoses(sfmData, minPointsPerLandmark);
-            if (removedContent)
-            {
-                removedObservations = true;
-            }
 
-            removedContent = eraseLandmarksWithMissingReferenceView(sfmData);
+            // Both must run: keep them as separate statements (no short-circuit)
+            const bool removedObservations = eraseObservationsWithMissingPoses(sfmData, minPointsPerLandmark);
+            const bool removedLandmarks = eraseLandmarksWithMissingReferenceView(sfmData);
+
             // Erase some observations can make some Poses index disappear so perform the process in a loop
+            removedContent = removedObservations || removedLandmarks;
         }
     } while (removedContent);
 
-    return removedPoses || removedObservations;
+    return removedPoses;
 }
 
 // eraseUnstablePosesAndObservations, with the count done only for the poses that can have changed.
@@ -506,40 +539,30 @@ inline void eraseUnstableAfterAdjust(sfmData::SfMData& sfmData,
     for (const IndexT viewId : newReconstructedViews)
         if (sfmData.getViews().find(viewId) != sfmData.getViews().end())
             poses.insert(sfmData.getView(viewId).getPoseId());
-    bool removedAny = false;
+    // the counts first, as eraseUnstablePoses counts every pose before it erases any (a removal here changes no other
+    // pose's count: only observations of the erased pose's own views go with it, and those come later)
+    std::vector<IndexT> unstable;
     for (const IndexT poseId : poses)
     {
         const auto poseIt = sfmData.getPoses().find(poseId);
         if (poseIt == sfmData.getPoses().end() || !poseIt->second->isRemovable())
             continue;
         ++posesChecked;
-        if (poseObservationCount(sfmData, tracksPerView, poseId) >= minPointsPerPose)
-            continue;
-        // the same removal as eraseUnstablePoses
-        sfmData.erasePose(poseId, true);
-        for (auto& [viewId, view] : sfmData.getViews())
-        {
-            if (view->getPoseId() == poseId)
-            {
-                if (view->isPartOfRig())
-                {
-                    view->setPoseId(poseId);
-                    view->setIndependantPose(true);
-                }
-                if (outRemovedViewsId != nullptr)
-                    outRemovedViewsId->insert(viewId);
-            }
-        }
-        removedAny = true;
+        if (poseObservationCount(sfmData, tracksPerView, poseId) < minPointsPerPose)
+            unstable.push_back(poseId);
     }
-    if (removedAny)
-    {
-        // a pose went: its observations, the landmarks they leave short, and any pose those leave
-        // short - upstream's full pass finishes the iteration exactly
-        eraseObservationsWithMissingPoses(sfmData, minPointsPerLandmark);
-        eraseLandmarksWithMissingReferenceView(sfmData);
+    if (unstable.empty())
+        return;
+    // the same removal as eraseUnstablePoses, in its (pose id) order, with its pose ids in use
+    std::set<IndexT> used = usedPoseIds(sfmData);
+    for (const IndexT poseId : unstable)
+        erasePoseAsUpstream(sfmData, poseId, used, outRemovedViewsId);
+    // then the rest of eraseUnstablePosesAndObservations' first iteration, and its later ones only if that
+    // iteration removed something: upstream's full pass finishes the call exactly
+    const bool removedObservations = eraseObservationsWithMissingPoses(sfmData, minPointsPerLandmark);
+    const bool removedLandmarks = eraseLandmarksWithMissingReferenceView(sfmData);
+    if (removedObservations || removedLandmarks)
         eraseUnstablePosesAndObservationsAll(sfmData, minPointsPerPose, minPointsPerLandmark, outRemovedViewsId);
-    }
 }
 
 // removeOutliers, restricted to the candidates under the local strategy.

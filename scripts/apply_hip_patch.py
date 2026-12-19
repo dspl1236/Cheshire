@@ -32,7 +32,7 @@ if os.environ.get("CHESHIRE_AV_DIR"):
 MARK = "# --- cheshire HIP backend ---"
 NL = chr(10)
 STEP7M = [('    // landmarks\n    for (auto& itLandmark : sfmData.getLandmarks())\n    {\n        const IndexT landmarkId = itLandmark.first;\n        const sfmData::Observations& observations = itLandmark.second.getObservations();\n\n        assert(observations.size() >= 2);\n\n        std::array<bool, 3> states = {false, false, false};\n        for (const auto& observationIt : observations)\n        {\n            const int distance = getViewDistance(observationIt.first);\n            const EEstimatorParameterState viewState = getStateFromDistance(distance);\n            states.at(static_cast<std::size_t>(viewState)) = true;\n        }\n\n        // in the general case, a landmark can NOT have observations from refined AND ignored cameras.\n        // in practice, there is a minimal number of common points to declare the connection between images.\n        // so we can have some points that are not declared in the graph of cameras connections.\n        // for these particular cases, we can have landmarks with refined AND ignored cameras.\n        // in this particular case, we prefer to ignore the landmark to avoid wrong/unconstraint refinements.\n\n        if (!states.at(static_cast<std::size_t>(EEstimatorParameterState::REFINED)) ||\n            states.at(static_cast<std::size_t>(EEstimatorParameterState::IGNORED)))\n        {\n            itLandmark.second.setState(EEstimatorParameterState::IGNORED);\n            _statePerLandmarkId[landmarkId] = EEstimatorParameterState::IGNORED;\n        }\n        else\n        {\n            itLandmark.second.setState(EEstimatorParameterState::REFINED);\n            _statePerLandmarkId[landmarkId] = EEstimatorParameterState::REFINED;\n        }\n    }\n}\n', "    // landmarks\n    // cheshire (step 7m, 0.3.7): each view's state once, the landmarks' states on every core, and the map refilled in\n    // id order with an end hint (the landmarks come sorted by id); the same states in the same map\n    std::unordered_map<IndexT, EEstimatorParameterState> cheshireViewState;\n    cheshireViewState.reserve(_distancePerViewId.size());\n    for (const auto& [viewId, distance] : _distancePerViewId)\n        cheshireViewState.emplace(viewId, getStateFromDistance(distance));\n    const EEstimatorParameterState cheshireOutside = getStateFromDistance(-1);   // getViewDistance of a view not in the graph\n\n    std::vector<sfmData::Landmarks::iterator> cheshireLandmarks;\n    cheshireLandmarks.reserve(sfmData.getLandmarks().size());\n    for (auto it = sfmData.getLandmarks().begin(); it != sfmData.getLandmarks().end(); ++it)\n        cheshireLandmarks.push_back(it);\n    std::vector<EEstimatorParameterState> cheshireStates(cheshireLandmarks.size());\n\n#pragma omp parallel for schedule(static, 4096)\n    for (std::ptrdiff_t li = 0; li < static_cast<std::ptrdiff_t>(cheshireLandmarks.size()); ++li)\n    {\n        auto& itLandmark = *cheshireLandmarks[static_cast<std::size_t>(li)];\n        const sfmData::Observations& observations = itLandmark.second.getObservations();\n\n        assert(observations.size() >= 2);\n\n        std::array<bool, 3> states = {false, false, false};\n        for (const auto& observationIt : observations)\n        {\n            const auto vs = cheshireViewState.find(observationIt.first);\n            const EEstimatorParameterState viewState = vs == cheshireViewState.end() ? cheshireOutside : vs->second;\n            states.at(static_cast<std::size_t>(viewState)) = true;\n        }\n\n        // in the general case, a landmark can NOT have observations from refined AND ignored cameras.\n        // in practice, there is a minimal number of common points to declare the connection between images.\n        // so we can have some points that are not declared in the graph of cameras connections.\n        // for these particular cases, we can have landmarks with refined AND ignored cameras.\n        // in this particular case, we prefer to ignore the landmark to avoid wrong/unconstraint refinements.\n\n        const EEstimatorParameterState state = (!states.at(static_cast<std::size_t>(EEstimatorParameterState::REFINED)) ||\n                                                states.at(static_cast<std::size_t>(EEstimatorParameterState::IGNORED)))\n                                                 ? EEstimatorParameterState::IGNORED\n                                                 : EEstimatorParameterState::REFINED;\n        itLandmark.second.setState(state);\n        cheshireStates[static_cast<std::size_t>(li)] = state;\n    }\n    for (std::size_t li = 0; li < cheshireLandmarks.size(); ++li)\n        _statePerLandmarkId.emplace_hint(_statePerLandmarkId.end(), cheshireLandmarks[li]->first, cheshireStates[li]);\n}\n")]
-STEP7K = [('    std::set<IndexT>::iterator it;\n#pragma omp parallel private(it)\n    {\n        for (it = allTracksInNewViews.begin(); it != allTracksInNewViews.end(); ++it)\n        {\n#pragma omp single nowait\n            {\n                const std::size_t trackId = *it;\n\n                const track::Track& track = _map_tracks.at(trackId);\n\n                std::set<IndexT> allViewsSharingTheTrack;\n                std::transform(track.featPerView.begin(),\n                               track.featPerView.end(),\n                               std::inserter(allViewsSharingTheTrack, allViewsSharingTheTrack.begin()),\n                               stl::RetrieveKey());\n\n                std::set<IndexT> allReconstructedViewsSharingTheTrack;\n                std::set_intersection(allViewsSharingTheTrack.begin(),\n                                      allViewsSharingTheTrack.end(),\n                                      allReconstructedViews.begin(),\n                                      allReconstructedViews.end(),\n                                      std::inserter(allReconstructedViewsSharingTheTrack, allReconstructedViewsSharingTheTrack.begin()));\n\n                if (allReconstructedViewsSharingTheTrack.size() >= _params.minNbObservationsForTriangulation)\n                {\n#pragma omp critical\n                    mapTracksToTriangulate[trackId] = allReconstructedViewsSharingTheTrack;\n                }\n            }\n        }\n    }\n}\n', "    // cheshire (step 7k, 0.3.7): a slot per track in a parallel loop, then the map filled in track order; upstream\n    // handed the set's elements out one `omp single` at a time and inserted each under a critical section\n    const std::vector<IndexT> cheshireTracks(allTracksInNewViews.begin(), allTracksInNewViews.end());\n    std::vector<std::set<IndexT>> cheshireShared(cheshireTracks.size());\n#pragma omp parallel for schedule(dynamic, 256)\n    for (std::ptrdiff_t k = 0; k < static_cast<std::ptrdiff_t>(cheshireTracks.size()); ++k)\n    {\n        const std::size_t trackId = cheshireTracks[static_cast<std::size_t>(k)];\n\n        const track::Track& track = _map_tracks.at(trackId);\n\n        std::set<IndexT> allViewsSharingTheTrack;\n        std::transform(track.featPerView.begin(),\n                       track.featPerView.end(),\n                       std::inserter(allViewsSharingTheTrack, allViewsSharingTheTrack.begin()),\n                       stl::RetrieveKey());\n\n        std::set<IndexT>& allReconstructedViewsSharingTheTrack = cheshireShared[static_cast<std::size_t>(k)];\n        std::set_intersection(allViewsSharingTheTrack.begin(),\n                              allViewsSharingTheTrack.end(),\n                              allReconstructedViews.begin(),\n                              allReconstructedViews.end(),\n                              std::inserter(allReconstructedViewsSharingTheTrack, allReconstructedViewsSharingTheTrack.begin()));\n    }\n    for (std::size_t k = 0; k < cheshireTracks.size(); ++k)\n        if (cheshireShared[k].size() >= _params.minNbObservationsForTriangulation)\n            mapTracksToTriangulate[cheshireTracks[k]] = std::move(cheshireShared[k]);\n}\n"), ('struct ObservationData\n{\n    std::shared_ptr<camera::Pinhole> cam;\n    Pose3 pose;\n    Mat34 P;\n    Vec2 x;\n    Vec2 xUd;\n\n    bool isEmpty() const { return cam == nullptr; }\n};\n\nObservationData getObservationData(const SfMData& scene, feature::FeaturesPerView* featuresPerView, IndexT viewId, const track::Track& track)\n{\n    const View* view = scene.getViews().at(viewId).get();\n\n    std::shared_ptr<camera::IntrinsicBase> cam = scene.getIntrinsics().at(view->getIntrinsicId());\n    std::shared_ptr<camera::Pinhole> camPinHole = std::dynamic_pointer_cast<camera::Pinhole>(cam);\n\n    if (!camPinHole)\n    {\n        ALICEVISION_LOG_ERROR("Camera is not pinhole in triangulateMultiViewsLORANSAC");\n        return {nullptr, {}, {}, {}, {}};\n    }\n\n    Pose3 pose = scene.getPose(*view).getTransform();\n    Mat34 P = camPinHole->getProjectiveEquivalent(pose);\n\n    const auto& feature = featuresPerView->getFeatures(viewId, track.descType)[track.featPerView.at(viewId).featureId];\n    Vec2 x = feature.coords().cast<double>();\n    Vec2 xUd = cam->getUndistortedPixel(x);  // undistorted 2D point\n\n    return {camPinHole, pose, P, x, xUd};\n}\n', 'struct ObservationData\n{\n    camera::Pinhole* cam;   // cheshire (step 7k): a plain pointer, the scene holds the camera\n    Pose3 pose;\n    Mat34 P;\n    Vec2 x;\n    Vec2 xUd;\n\n    bool isEmpty() const { return cam == nullptr; }\n};\n\n// cheshire (step 7k, 0.3.7): a view\'s camera, pose and projection matrix, once per triangulation call (upstream\n// computed them per observation, copying the camera\'s shared_ptr each time)\nstruct CheshireViewData\n{\n    camera::Pinhole* cam = nullptr;\n    Pose3 pose;\n    Mat34 P;\n};\n\nCheshireViewData cheshireViewData(const SfMData& scene, IndexT viewId)\n{\n    CheshireViewData d;\n    const View* view = scene.getViews().at(viewId).get();\n\n    camera::IntrinsicBase* cam = scene.getIntrinsics().at(view->getIntrinsicId()).get();\n    camera::Pinhole* camPinHole = dynamic_cast<camera::Pinhole*>(cam);\n\n    if (!camPinHole)\n    {\n        ALICEVISION_LOG_ERROR("Camera is not pinhole in triangulateMultiViewsLORANSAC");\n        return d;\n    }\n\n    d.cam = camPinHole;\n    d.pose = scene.getPose(*view).getTransform();\n    d.P = camPinHole->getProjectiveEquivalent(d.pose);\n    return d;\n}\n\nObservationData getObservationData(const std::map<IndexT, CheshireViewData>& views,\n                                   feature::FeaturesPerView* featuresPerView,\n                                   IndexT viewId,\n                                   const track::Track& track)\n{\n    const CheshireViewData& v = views.at(viewId);\n    if (!v.cam)\n        return {nullptr, {}, {}, {}, {}};\n\n    const auto& feature = featuresPerView->getFeatures(viewId, track.descType)[track.featPerView.at(viewId).featureId];\n    Vec2 x = feature.coords().cast<double>();\n    Vec2 xUd = v.cam->getUndistortedPixel(x);  // undistorted 2D point\n\n    return {v.cam, v.pose, v.P, x, xUd};\n}\n'), ('    std::vector<IndexT> setTracksId;  // <trackId>\n    std::transform(mapTracksToTriangulate.begin(), mapTracksToTriangulate.end(), std::inserter(setTracksId, setTracksId.begin()), stl::RetrieveKey());\n\n#pragma omp parallel for\n    for (int i = 0; i < setTracksId.size(); i++)  // each track (already reconstructed or not)\n    {', "    std::vector<IndexT> setTracksId;  // <trackId>\n    std::transform(mapTracksToTriangulate.begin(), mapTracksToTriangulate.end(), std::inserter(setTracksId, setTracksId.begin()), stl::RetrieveKey());\n\n    // cheshire (step 7k, 0.3.7): each posed view's data once; each track's result in its own slot, applied below\n    std::map<IndexT, CheshireViewData> cheshireViews;\n    for (const std::set<IndexT>* views : {&previousReconstructedViews, &newReconstructedViews})\n        for (const IndexT viewId : *views)\n            if (!cheshireViews.count(viewId))\n                cheshireViews.emplace(viewId, cheshireViewData(scene, viewId));\n    std::vector<unsigned char> cheshireOutcome(setTracksId.size(), 0);   // 0 untouched, 1 landmark, 2 removed\n    std::vector<Landmark> cheshireLandmarks(setTracksId.size());\n\n#pragma omp parallel for\n    for (int i = 0; i < setTracksId.size(); i++)  // each track (already reconstructed or not)\n    {"), ('            const auto oi = getObservationData(scene, _featuresPerView, I, track);\n            const auto oj = getObservationData(scene, _featuresPerView, J, track);', '            const auto oi = getObservationData(cheshireViews, _featuresPerView, I, track);\n            const auto oj = getObservationData(cheshireViews, _featuresPerView, J, track);'), ('            if (angleBetweenRays(oi.pose, oi.cam.get(), oj.pose, oj.cam.get(), oi.x, oj.x) < _params.minAngleForTriangulation ||', '            if (angleBetweenRays(oi.pose, oi.cam, oj.pose, oj.cam, oi.x, oj.x) < _params.minAngleForTriangulation ||'), ('                    const auto o = getObservationData(scene, _featuresPerView, viewId, track);', '                    const auto o = getObservationData(cheshireViews, _featuresPerView, viewId, track);'), ('#pragma omp critical\n            {\n                scene.getLandmarks()[trackId] = landmark;\n            }\n        }\n        else\n        {\n#pragma omp critical\n            {\n                if (scene.getLandmarks().find(trackId) != scene.getLandmarks().end())\n                    scene.getLandmarks().erase(trackId);\n            }\n        }\n    }  // for all shared tracks\n}\n', '            cheshireLandmarks[i] = std::move(landmark);\n            cheshireOutcome[i] = 1;\n        }\n        else\n        {\n            cheshireOutcome[i] = 2;\n        }\n    }  // for all shared tracks\n\n    // cheshire (step 7k): the results into the scene, in track order (each track id once)\n    for (std::size_t i = 0; i < setTracksId.size(); ++i)\n    {\n        if (cheshireOutcome[i] == 1)\n            scene.getLandmarks()[setTracksId[i]] = std::move(cheshireLandmarks[i]);\n        else if (cheshireOutcome[i] == 2)\n            scene.getLandmarks().erase(setTracksId[i]);\n    }\n}\n')]
+STEP7K = [('    std::set<IndexT>::iterator it;\n#pragma omp parallel private(it)\n    {\n        for (it = allTracksInNewViews.begin(); it != allTracksInNewViews.end(); ++it)\n        {\n#pragma omp single nowait\n            {\n                const std::size_t trackId = *it;\n\n                const track::Track& track = _map_tracks.at(trackId);\n\n                std::set<IndexT> allViewsSharingTheTrack;\n                std::transform(track.featPerView.begin(),\n                               track.featPerView.end(),\n                               std::inserter(allViewsSharingTheTrack, allViewsSharingTheTrack.begin()),\n                               stl::RetrieveKey());\n\n                std::set<IndexT> allReconstructedViewsSharingTheTrack;\n                std::set_intersection(allViewsSharingTheTrack.begin(),\n                                      allViewsSharingTheTrack.end(),\n                                      allReconstructedViews.begin(),\n                                      allReconstructedViews.end(),\n                                      std::inserter(allReconstructedViewsSharingTheTrack, allReconstructedViewsSharingTheTrack.begin()));\n\n                if (allReconstructedViewsSharingTheTrack.size() >= _params.minNbObservationsForTriangulation)\n                {\n#pragma omp critical\n                    mapTracksToTriangulate[trackId] = allReconstructedViewsSharingTheTrack;\n                }\n            }\n        }\n    }\n}\n', "    // cheshire (step 7k, 0.3.7): a slot per track in a parallel loop, then the map filled in track order; upstream\n    // handed the set's elements out one `omp single` at a time and inserted each under a critical section\n    const std::vector<IndexT> cheshireTracks(allTracksInNewViews.begin(), allTracksInNewViews.end());\n    std::vector<std::set<IndexT>> cheshireShared(cheshireTracks.size());\n#pragma omp parallel for schedule(dynamic, 256)\n    for (std::ptrdiff_t k = 0; k < static_cast<std::ptrdiff_t>(cheshireTracks.size()); ++k)\n    {\n        const std::size_t trackId = cheshireTracks[static_cast<std::size_t>(k)];\n\n        const track::Track& track = _map_tracks.at(trackId);\n\n        std::set<IndexT> allViewsSharingTheTrack;\n        std::transform(track.featPerView.begin(),\n                       track.featPerView.end(),\n                       std::inserter(allViewsSharingTheTrack, allViewsSharingTheTrack.begin()),\n                       stl::RetrieveKey());\n\n        std::set<IndexT>& allReconstructedViewsSharingTheTrack = cheshireShared[static_cast<std::size_t>(k)];\n        std::set_intersection(allViewsSharingTheTrack.begin(),\n                              allViewsSharingTheTrack.end(),\n                              allReconstructedViews.begin(),\n                              allReconstructedViews.end(),\n                              std::inserter(allReconstructedViewsSharingTheTrack, allReconstructedViewsSharingTheTrack.begin()));\n    }\n    for (std::size_t k = 0; k < cheshireTracks.size(); ++k)\n        if (cheshireShared[k].size() >= _params.minNbObservationsForTriangulation)\n            mapTracksToTriangulate[cheshireTracks[k]] = std::move(cheshireShared[k]);\n}\n"), ('struct ObservationData\n{\n    std::shared_ptr<camera::Pinhole> cam;\n    Pose3 pose;\n    Mat34 P;\n    Vec2 x;\n    Vec2 xUd;\n\n    bool isEmpty() const { return cam == nullptr; }\n};\n\nObservationData getObservationData(const SfMData& scene, feature::FeaturesPerView* featuresPerView, IndexT viewId, const track::Track& track)\n{\n    const View* view = scene.getViews().at(viewId).get();\n\n    std::shared_ptr<camera::IntrinsicBase> cam = scene.getIntrinsics().at(view->getIntrinsicId());\n    std::shared_ptr<camera::Pinhole> camPinHole = std::dynamic_pointer_cast<camera::Pinhole>(cam);\n\n    if (!camPinHole)\n    {\n        ALICEVISION_LOG_ERROR("Camera is not pinhole in triangulateMultiViewsLORANSAC");\n        return {nullptr, {}, {}, {}, {}};\n    }\n\n    Pose3 pose = scene.getPose(*view).getTransform();\n    Mat34 P = camPinHole->getProjectiveEquivalent(pose);\n\n    const auto& feature = featuresPerView->getFeatures(viewId, track.descType)[track.featPerView.at(viewId).featureId];\n    Vec2 x = feature.coords().cast<double>();\n    Vec2 xUd = cam->getUndistortedPixel(x);  // undistorted 2D point\n\n    return {camPinHole, pose, P, x, xUd};\n}\n', 'struct ObservationData\n{\n    camera::Pinhole* cam;   // cheshire (step 7k): a plain pointer, the scene holds the camera\n    Pose3 pose;\n    Mat34 P;\n    Vec2 x;\n    Vec2 xUd;\n\n    bool isEmpty() const { return cam == nullptr; }\n};\n\n// cheshire (step 7k, 0.3.7): a view\'s camera, pose and projection matrix, once per triangulation call (upstream\n// computed them per observation, copying the camera\'s shared_ptr each time)\nstruct CheshireViewData\n{\n    camera::Pinhole* cam = nullptr;\n    Pose3 pose;\n    Mat34 P;\n};\n\nCheshireViewData cheshireViewData(const SfMData& scene, IndexT viewId)\n{\n    CheshireViewData d;\n    const View* view = scene.getViews().at(viewId).get();\n\n    camera::IntrinsicBase* cam = scene.getIntrinsics().at(view->getIntrinsicId()).get();\n    camera::Pinhole* camPinHole = dynamic_cast<camera::Pinhole*>(cam);\n\n    if (!camPinHole)\n    {\n        ALICEVISION_LOG_ERROR("Camera is not pinhole in triangulateMultiViewsLORANSAC");\n        return d;\n    }\n\n    d.cam = camPinHole;\n    d.pose = scene.getPose(*view).getTransform();\n    d.P = camPinHole->getProjectiveEquivalent(d.pose);\n    return d;\n}\n\nObservationData getObservationData(const std::map<IndexT, CheshireViewData>& views,\n                                   feature::FeaturesPerView* featuresPerView,\n                                   IndexT viewId,\n                                   const track::Track& track)\n{\n    const CheshireViewData& v = views.at(viewId);\n    if (!v.cam)\n        return {nullptr, {}, {}, {}, {}};\n\n    const auto& feature = featuresPerView->getFeatures(viewId, track.descType)[track.featPerView.at(viewId).featureId];\n    Vec2 x = feature.coords().cast<double>();\n    Vec2 xUd = v.cam->getUndistortedPixel(x);  // undistorted 2D point\n\n    return {v.cam, v.pose, v.P, x, xUd};\n}\n'), ('    std::vector<IndexT> setTracksId;  // <trackId>\n    std::transform(mapTracksToTriangulate.begin(), mapTracksToTriangulate.end(), std::inserter(setTracksId, setTracksId.begin()), stl::RetrieveKey());\n\n    // Draw a base seed once, then seed one generator per track so the result does not depend on thread scheduling\n    const std::mt19937::result_type baseSeed = _randomNumberGenerator();\n\n#pragma omp parallel for\n    for (int i = 0; i < setTracksId.size(); i++)  // each track (already reconstructed or not)\n    {', "    std::vector<IndexT> setTracksId;  // <trackId>\n    std::transform(mapTracksToTriangulate.begin(), mapTracksToTriangulate.end(), std::inserter(setTracksId, setTracksId.begin()), stl::RetrieveKey());\n\n    // Draw a base seed once, then seed one generator per track so the result does not depend on thread scheduling\n    const std::mt19937::result_type baseSeed = _randomNumberGenerator();\n\n    // cheshire (step 7k, 0.3.7): each posed view's data once; each track's result in its own slot, applied below\n    std::map<IndexT, CheshireViewData> cheshireViews;\n    for (const std::set<IndexT>* views : {&previousReconstructedViews, &newReconstructedViews})\n        for (const IndexT viewId : *views)\n            if (!cheshireViews.count(viewId))\n                cheshireViews.emplace(viewId, cheshireViewData(scene, viewId));\n    std::vector<unsigned char> cheshireOutcome(setTracksId.size(), 0);   // 0 untouched, 1 landmark, 2 removed\n    std::vector<Landmark> cheshireLandmarks(setTracksId.size());\n\n#pragma omp parallel for\n    for (int i = 0; i < setTracksId.size(); i++)  // each track (already reconstructed or not)\n    {"), ('            const auto oi = getObservationData(scene, _featuresPerView, I, track);\n            const auto oj = getObservationData(scene, _featuresPerView, J, track);', '            const auto oi = getObservationData(cheshireViews, _featuresPerView, I, track);\n            const auto oj = getObservationData(cheshireViews, _featuresPerView, J, track);'), ('            if (angleBetweenRays(oi.pose, oi.cam.get(), oj.pose, oj.cam.get(), oi.x, oj.x) < _params.minAngleForTriangulation ||', '            if (angleBetweenRays(oi.pose, oi.cam, oj.pose, oj.cam, oi.x, oj.x) < _params.minAngleForTriangulation ||'), ('                    const auto o = getObservationData(scene, _featuresPerView, viewId, track);', '                    const auto o = getObservationData(cheshireViews, _featuresPerView, viewId, track);'), ('#pragma omp critical\n            {\n                scene.getLandmarks()[trackId] = landmark;\n            }\n        }\n        else\n        {\n#pragma omp critical\n            {\n                if (scene.getLandmarks().find(trackId) != scene.getLandmarks().end())\n                    scene.getLandmarks().erase(trackId);\n            }\n        }\n    }  // for all shared tracks\n}\n', '            cheshireLandmarks[i] = std::move(landmark);\n            cheshireOutcome[i] = 1;\n        }\n        else\n        {\n            cheshireOutcome[i] = 2;\n        }\n    }  // for all shared tracks\n\n    // cheshire (step 7k): the results into the scene, in track order (each track id once)\n    for (std::size_t i = 0; i < setTracksId.size(); ++i)\n    {\n        if (cheshireOutcome[i] == 1)\n            scene.getLandmarks()[setTracksId[i]] = std::move(cheshireLandmarks[i]);\n        else if (cheshireOutcome[i] == 2)\n            scene.getLandmarks().erase(setTracksId[i]);\n    }\n}\n')]
 STEP7J_ENGINE = [('bool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConnectionScore>& out_connectedViews,\n', "// cheshire (step 7j, 0.3.7): which track ids have a landmark (landmark ids are track ids), a byte per id, built\n// once per use in place of a std::set of all the landmarks' ids; a view's sorted track list is then filtered by it,\n// which gives exactly the ids std::set_intersection copied, in the same order\nstd::vector<char> cheshireLandmarkMask(const sfmData::Landmarks& landmarks)\n{\n    std::vector<char> mask(landmarks.empty() ? 0 : static_cast<std::size_t>(landmarks.rbegin()->first) + 1, 0);\n    for (const auto& landmark : landmarks)\n        mask[landmark.first] = 1;\n    return mask;\n}\n\nbool ReconstructionEngine_sequentialSfM::findConnectedViews(std::vector<ViewConnectionScore>& out_connectedViews,\n"), ('    // Collect tracksIds\n    std::set<size_t> reconstructed_trackId;\n    std::transform(_sfmData.getLandmarks().begin(),\n                   _sfmData.getLandmarks().end(),\n                   std::inserter(reconstructed_trackId, reconstructed_trackId.begin()),\n                   stl::RetrieveKey());\n\n    const std::set<IndexT> reconstructedIntrinsics', "    // Collect tracksIds\n    // cheshire (step 7j): a mask by track id, built once per call, not a std::set of every landmark's id\n    const std::vector<char> cheshireReconstructed = cheshireLandmarkMask(_sfmData.getLandmarks());\n\n    const std::set<IndexT> reconstructedIntrinsics"), ('        std::set_intersection(set_tracksIds.begin(),\n                              set_tracksIds.end(),\n                              reconstructed_trackId.begin(),\n                              reconstructed_trackId.end(),\n                              std::back_inserter(vec_trackIdForResection));', '        for (const std::size_t trackId : set_tracksIds)\n            if (trackId < cheshireReconstructed.size() && cheshireReconstructed[trackId] &&\n                (vec_trackIdForResection.empty() || vec_trackIdForResection.back() != trackId))\n                vec_trackIdForResection.push_back(trackId);'), ('    // A2. intersects the track list with the reconstructed\n    std::set<std::size_t> reconstructed_trackId;\n    std::transform(_sfmData.getLandmarks().begin(),\n                   _sfmData.getLandmarks().end(),\n                   std::inserter(reconstructed_trackId, reconstructed_trackId.begin()),\n                   stl::RetrieveKey());\n\n    // Get the ids of the already reconstructed tracks\n    std::set_intersection(set_tracksIds.begin(),\n                          set_tracksIds.end(),\n                          reconstructed_trackId.begin(),\n                          reconstructed_trackId.end(),\n                          std::inserter(resectionData.tracksId, resectionData.tracksId.begin()));', "    // A2. intersects the track list with the reconstructed\n    // cheshire (step 7j): a mask by track id, not a std::set of every landmark's id per view\n    const std::vector<char> cheshireReconstructed = cheshireLandmarkMask(_sfmData.getLandmarks());\n\n    // Get the ids of the already reconstructed tracks\n    for (const std::size_t trackId : set_tracksIds)\n        if (trackId < cheshireReconstructed.size() && cheshireReconstructed[trackId])\n            resectionData.tracksId.insert(resectionData.tracksId.end(), trackId);")]
 STEP7J_GRAPH = [('    // get landmarks id. of all the reconstructed 3D points (: landmarks)\n    // TODO: avoid copy and use boost::transform_iterator\n    std::set<IndexT> landmarkIds;\n    std::transform(sfmData.getLandmarks().begin(), sfmData.getLandmarks().end(), std::inserter(landmarkIds, landmarkIds.begin()), stl::RetrieveKey());\n', "    // get landmarks id. of all the reconstructed 3D points (: landmarks)\n    // cheshire (step 7j, 0.3.7): which track ids have a landmark, a byte per id built once per call, in place of a\n    // std::set of all the landmarks' ids; each new view's sorted track list is filtered by it below, which gives\n    // exactly the ids std::set_intersection copied, in the same order\n    std::vector<char> landmarkIds(sfmData.getLandmarks().empty() ? 0 : static_cast<std::size_t>(sfmData.getLandmarks().rbegin()->first) + 1, 0);\n    for (const auto& landmark : sfmData.getLandmarks())\n        landmarkIds[landmark.first] = 1;\n"), ('        std::set_intersection(\n          newViewTrackIds.begin(), newViewTrackIds.end(), landmarkIds.begin(), landmarkIds.end(), std::back_inserter(newViewLandmarks));', '        for (const std::size_t trackId : newViewTrackIds)\n            if (trackId < landmarkIds.size() && landmarkIds[trackId] &&\n                (newViewLandmarks.empty() || newViewLandmarks.back() != static_cast<IndexT>(trackId)))\n                newViewLandmarks.push_back(static_cast<IndexT>(trackId));')]
 STEP7I = [('#include <map>\n#include <random>\n', '#include <map>\n#include <random>\n#include <unordered_map>  // cheshire: step 7i\n'), ('    // assign each landmark to a view\n    for (ViewInfo& viewCardinal : sortedViewsCardinal)\n    {\n        std::vector<std::reference_wrapper<Landmark>> toKeep;\n        const IndexT viewId = viewCardinal.viewId;\n\n        for (int i = 0; i < remainingLandmarksToColor.size(); ++i)\n        {\n            Landmark& landmark = remainingLandmarksToColor.at(i);\n            auto it = landmark.getObservations().find(viewId);\n            if (it != landmark.getObservations().end())\n            {\n                viewCardinal.landmarks.push_back(landmark);\n            }\n            else\n            {\n                toKeep.push_back(landmark);\n            }\n        }\n        std::swap(toKeep, remainingLandmarksToColor);\n\n        if (remainingLandmarksToColor.empty())\n            break;\n    }\n', "    // assign each landmark to a view\n    // cheshire (step 7i, 0.3.7): each landmark goes to the first view of the order above that observes it. Upstream\n    // found it by one pass per view over the landmarks still unassigned (views x landmarks); here each view's rank in\n    // the order, then one pass over the landmarks, in their order: the same view for each, and each view's landmarks\n    // in the same order.\n    {\n        std::unordered_map<IndexT, std::size_t> cheshireRank;\n        cheshireRank.reserve(sortedViewsCardinal.size());\n        for (std::size_t r = 0; r < sortedViewsCardinal.size(); ++r)\n            cheshireRank.emplace(sortedViewsCardinal[r].viewId, r);\n        for (Landmark& landmark : remainingLandmarksToColor)\n        {\n            std::size_t best = sortedViewsCardinal.size();\n            for (const auto& observationPair : landmark.getObservations())\n            {\n                const auto it = cheshireRank.find(observationPair.first);\n                if (it != cheshireRank.end() && it->second < best)\n                    best = it->second;\n            }\n            if (best < sortedViewsCardinal.size())\n                sortedViewsCardinal[best].landmarks.push_back(landmark);\n        }\n    }\n")]
@@ -349,7 +349,7 @@ STEP8C_PYRAMID = [
 
 # 8d (0.3.8): AC-RANSAC skips the residual sort and bestNFA's scan for a model a histogram shows cannot beat minNFA.
 STEP8D_ACR = [
-    ("    return bestIndex;\n}\n\n/**\n * @brief An implementation of the \"Random Sample Consensus\"",
+    ("    return bestIndex;\n}\n\n/**\n * @brief Compute a lower bound of bestNFA(...).first in linear time, without sorting the errors.",
      r"""    return bestIndex;
 }
 
@@ -363,8 +363,11 @@ STEP8D_ACR = [
 // plus a margin for the rounding on both sides, bestNFA could not have returned a better model and the sort and the scan
 // are skipped: 99.7 % of the models there, the bound costing a twentieth of what it replaces. Anything else - no model yet
 // (minNFA infinite), a negative or NaN residual, a kernel with dim <= 0 - sorts and scans as before.
-// CHESHIRE_ACR_BOUND=0 sorts every model; CHESHIRE_ACR_BOUND_CHECK=1 also sorts and scans every skipped model and
-// counts those bestNFA would have taken.
+// AliceVision 3.4.0 skips such models too (bestNFALowerBound, below: 16 bins per binade, each rank scored with its bin's
+// smallest residual). Both bounds only skip models bestNFA would not have taken, so both give the same models; this one
+// costs one pass of bit shifts and two scores per bucket where upstream's takes two frexp passes and a score per rank,
+// so it runs in upstream's place. CHESHIRE_ACR_BOUND=0 (or CHESHIRE_ACR_PAIRSORT=1) gives upstream's bound;
+// CHESHIRE_ACR_BOUND_CHECK=1 also sorts and scans every model this one skipped and counts those bestNFA would have taken.
 inline bool cheshireAcrBoundCheck()
 {
     static const bool on = ::cheshire::env::flag("CHESHIRE_ACR_BOUND_CHECK");
@@ -527,7 +530,7 @@ inline void cheshireAcrBoundReport()
                                                                  << " of them below minNFA in bestNFA");
 }
 
-""" + "/**\n * @brief An implementation of the \"Random Sample Consensus\""),
+""" + "/**\n * @brief Compute a lower bound of bestNFA(...).first in linear time, without sorting the errors."),
     ("    makelogcombi(sizeSample, nData, vec_logc_k, vec_logc_n);\n",
      r"""    makelogcombi(sizeSample, nData, vec_logc_k, vec_logc_n);
     // cheshire (step 8d): what the bound on each model's NFA needs of this call
@@ -557,9 +560,21 @@ inline void cheshireAcrBoundReport()
                     if (cheshireSkip)
                         best = ErrorIndex(std::numeric_limits<double>::infinity(), sizeSample);  // not below minNFA
 """),
+    # AliceVision 3.4.0's own skip (eed0493), before the sort: only where the bound above is not used
+    (r"""                // Skip the sort when this model cannot beat the best NFA found so far
+                if (minNFA != std::numeric_limits<double>::infinity())
+                {
+                    const double lowerBound = bestNFALowerBound(sizeSample,""",
+     r"""                // Skip the sort when this model cannot beat the best NFA found so far
+                // cheshire (step 8d): Cheshire's bound, below, runs in this one's place; this one under CHESHIRE_ACR_BOUND=0
+                // or CHESHIRE_ACR_PAIRSORT=1, or for a kernel Cheshire's cannot bound. The same models either way.
+                if ((cheshirePairSort || !cheshireBound.usable) && minNFA != std::numeric_limits<double>::infinity())
+                {
+                    const double lowerBound = bestNFALowerBound(sizeSample,"""),
 ]
 STEP8D_GF = [
-    ("#include <aliceVision/config.hpp>\n", "#include <aliceVision/config.hpp>\n#include <aliceVision/robustEstimation/ACRansac.hpp>  // cheshire: step 8d\n"),
+    # AliceVision 3.4.0 dropped the config.hpp include (2472357); randomGenerator.hpp took its place (8fde1bc)
+    ("#include <aliceVision/numeric/randomGenerator.hpp>\n", "#include <aliceVision/numeric/randomGenerator.hpp>\n#include <aliceVision/robustEstimation/ACRansac.hpp>  // cheshire: step 8d\n"),
     ("        ++progressDisplay;\n    }\n}\n", "        ++progressDisplay;\n    }\n    robustEstimation::cheshireAcrBoundReport();  // cheshire (step 8d): CHESHIRE_ACR_BOUND_CHECK's count\n}\n"),
 ]
 
@@ -981,6 +996,15 @@ STEP9A_NACR = [
      "      cheshireAcrBoundSetup(sizeSample, kernel.logalpha0(), loge0, kernel.errorVectorDimension(), vec_logc_n, vec_logc_k);\n"),
     (r"""            if(bACRansacMode)
             {
+                // Skip the sort when this model cannot beat the best NFA found so far
+                if(minNFA != std::numeric_limits<double>::infinity())
+                {
+                    const double lowerBound = bestNFALowerBound<false>(sizeSample, kernel.logalpha0(), vec_residuals_, loge0, maxThreshold, vec_logc_n,
+                                                                       vec_logc_k, kernel.errorVectorDimension(), binCount, binMin);
+                    if(lowerBound - lowerBoundMargin >= minNFA)
+                        continue;
+                }
+
                 for(size_t i = 0; i < nData; ++i)
                 {
                     const double error = vec_residuals_[i];
@@ -998,6 +1022,17 @@ STEP9A_NACR = [
                     better = true;
 """, r"""            if(bACRansacMode)
             {
+                // Skip the sort when this model cannot beat the best NFA found so far
+                // cheshire (step 9a): 8d's bound, below, runs in this one's place; this one under CHESHIRE_ACR_BOUND=0 or
+                // CHESHIRE_ACR_PAIRSORT=1, or for a kernel 8d's cannot bound. The same models either way.
+                if((cheshirePairSort || !cheshireBound.usable) && minNFA != std::numeric_limits<double>::infinity())
+                {
+                    const double lowerBound = bestNFALowerBound<false>(sizeSample, kernel.logalpha0(), vec_residuals_, loge0, maxThreshold, vec_logc_n,
+                                                                       vec_logc_k, kernel.errorVectorDimension(), binCount, binMin);
+                    if(lowerBound - lowerBoundMargin >= minNFA)
+                        continue;
+                }
+
                 // cheshire (step 9a): 8d for NACRANSAC. The bound on the unsorted residuals skips the sort and the scan
                 // of a model that cannot beat minNFA. bestNFA2 reads residuals only, so a model the bound does not skip
                 // sorts its 8-byte residual bits instead of the (residual, index) pairs. A negative, -0.0 or NaN
@@ -1171,6 +1206,8 @@ struct CheshireNacrScratch
     std::vector<double> residuals;
     std::vector<std::uint64_t> keys, keysScratch;
     std::vector<ErrorIndex> pairs;
+    std::vector<std::size_t> binCount;  // AliceVision 3.4.0's bestNFALowerBound, where 8d's bound is not used
+    std::vector<double> binMin;
 };
 
 /// NACRANSAC's loop state, which the batches read and change as the loop does
@@ -1200,11 +1237,16 @@ struct CheshireNacrState
 };
 
 /// The a-contrario score of sc.residuals against minNFA, by step 9a's path: the bound, then the key sort and bestNFA2, or
-/// the pairs for a negative, -0.0 or NaN residual. A skipped model scores (inf, sizeSample), as in the loop.
+/// the pairs for a negative, -0.0 or NaN residual. A skipped model scores (inf, sizeSample), as in the loop. Where 8d's
+/// bound is not used (CHESHIRE_ACR_PAIRSORT=1, CHESHIRE_ACR_BOUND=0), AliceVision 3.4.0's own skips first, as in the loop.
 template <typename Kernel>
 ErrorIndex cheshireNacrScore(const CheshireNacrState<Kernel>& st, CheshireNacrScratch& sc, double minNFA)
 {
     const Kernel& kernel = st.kernel;
+    if ((st.pairSort || !st.bound.usable) && minNFA != std::numeric_limits<double>::infinity() &&
+        bestNFALowerBound<false>(st.sizeSample, kernel.logalpha0(), sc.residuals, st.loge0, st.maxThreshold, st.vec_logc_n, st.vec_logc_k,
+                                 kernel.errorVectorDimension(), sc.binCount, sc.binMin) - 1e-6 >= minNFA)
+        return ErrorIndex(std::numeric_limits<double>::infinity(), st.sizeSample);  // upstream's `continue`: not below minNFA
     const bool skip = !st.pairSort && cheshireAcrCannotBeat(st.bound, sc.residuals, st.sizeSample, kernel.logalpha0(), st.loge0,
                                                             st.maxThreshold, kernel.errorVectorDimension(), minNFA, false);
     if (!st.pairSort && cheshireAcrBoundCheck())
@@ -1461,48 +1503,6 @@ STEP9B_EXPPROC = [
     ("    robustEstimation::cheshireAcrBoundReport();  // cheshire (step 9a): CHESHIRE_ACR_BOUND_CHECK's count, from the library that resects\n",
      "    robustEstimation::cheshireAcrBoundReport();  // cheshire (step 9a): CHESHIRE_ACR_BOUND_CHECK's count, from the library that resects\n"
      "    robustEstimation::cheshireNacrBatchReport();  // cheshire (step 9b): CHESHIRE_ACR_BATCH_CHECK's count\n"),
-]
-
-# 9c (after 0.3.9): 5n's generator per task for the new engine's triangulation. SfmTriangulation::process triangulates
-# the tracks on every core, and every track's LO-RANSAC drew from the caller's one generator, so the draws followed
-# thread timing and SfMExpanding differed from run to run.
-STEP9C_TRI_HPP = [
-    ("    const double _maxError;\n};\n",
-     "    const double _maxError;\n"
-     "    std::uint64_t _cheshirePass = 0;  // cheshire (step 9c): process()'s calls so far, the pass of its tracks' generators\n"
-     "};\n"),
-]
-STEP9C_TRI_CPP = [
-    ("#include <aliceVision/camera/camera.hpp>\n",
-     "#include <aliceVision/camera/camera.hpp>\n#include <aliceVision/sfm/deterministic.hpp>  // cheshire: step 9c\n"),
-    ("    #pragma omp parallel for\n    for(int pos = 0; pos < viewTracksVector.size(); pos++)\n    {\n"
-     "        const std::size_t trackId = viewTracksVector[pos];\n",
-     r"""    // cheshire (step 9c): 5n's generator per task, for the new engine. Every track's LO-RANSAC drew from the caller's
-    // one generator inside this OpenMP loop, so a track's samples followed thread timing and SfMExpanding differed from
-    // run to run. Each track now draws from its own generator, derived from (the caller's seed, 2 = triangulation, the
-    // track, this call's pass): the same samples on any thread and in any order. The seed is the caller's generator's
-    // first draw, taken from a copy, so the caller's generator is left as it was. CHESHIRE_SFM_TASK_SEED=0 restores the
-    // shared generator.
-    unsigned cheshireSeed = 0;
-    {
-        std::mt19937 cheshireProbe = randomNumberGenerator;
-        cheshireSeed = cheshireProbe();
-    }
-    const std::uint64_t cheshirePass = _cheshirePass++;
-
-    #pragma omp parallel for
-    for(int pos = 0; pos < viewTracksVector.size(); pos++)
-    {
-        const std::size_t trackId = viewTracksVector[pos];
-        std::mt19937 cheshireTaskGenerator = cheshire::taskGenerator(cheshireSeed, 2, trackId, cheshirePass);  // cheshire (step 9c)
-        std::mt19937& cheshireGenerator = cheshire::taskSeedEnabled() ? cheshireTaskGenerator : randomNumberGenerator;
-"""),
-    ("processTrackWithPointFetcher(sfmData, track, randomNumberGenerator, trackViewsFiltered, result)",
-     "processTrackWithPointFetcher(sfmData, track, cheshireGenerator, trackViewsFiltered, result)"),
-    ("processTrackWithPrior(sfmData, track, randomNumberGenerator, trackViewsFiltered, result)",
-     "processTrackWithPrior(sfmData, track, cheshireGenerator, trackViewsFiltered, result)"),
-    ("processTrack(sfmData, track, randomNumberGenerator, trackViewsFiltered, result)",
-     "processTrack(sfmData, track, cheshireGenerator, trackViewsFiltered, result)"),
 ]
 
 # 9d (after 0.3.9): ExportImages, the new chain's PrepareDenseScene, takes PrepareDenseScene's treatment: one image per
@@ -1834,7 +1834,9 @@ bool loadTracks(TracksMap& mapTracks, const std::string& filename)
 # 9i (after 0.3.9), first part: ExportImages' per-phase profile, as 5g's CHESHIRE_PDS_PROFILE is PrepareDenseScene's.
 STEP9I_PROFILE = [
     ("#include <map>  // cheshire: step 9g\n",
-     "#include <map>  // cheshire: step 9g\n#include <atomic>  // cheshire: step 9i\n#include <chrono>  // cheshire\n#include <cstdio>  // cheshire\n"),
+     "#include <map>  // cheshire: step 9g\n#include <atomic>  // cheshire: step 9i\n#include <chrono>  // cheshire\n#include <cstdio>  // cheshire\n"
+     # omp_get_max_threads (the export loop's thread count): 3.4.0 (2472357) dropped the file's own include of it
+     "#include <aliceVision/alicevision_omp.hpp>  // cheshire\n"),
     ("static void cheshireExportCompression(image::ImageWriteOptions& o)\n",
      r"""// cheshire (step 9i): CHESHIRE_EXPORT_PROFILE=1 prints the thread-seconds each phase of the exported images took
 struct CheshireExportProfile
@@ -2019,7 +2021,8 @@ STEP10A_GEOMETRIC = [
 /**
  * cheshire (step 10a): one pair of robustModelEstimation's loop below - the loop's body, moved here unchanged so that
  * FeatureMatching's overlap of the GPU search with this filter (matching/gpu/featureMatchingOverlap.hpp) runs the very
- * same steps. True, with out_inliers, when the pair keeps a model.
+ * same steps. True, with out_inliers, when the pair keeps a model. randomNumberGenerator is the pair's own, as the loop
+ * seeds it: createSeededGenerator(baseSeed, imagePair.first, imagePair.second) (AliceVision 3.4.0, 8fde1bc).
  */
 template<typename GeometryFunctor>
 bool robustModelEstimationOne(MatchesPerDescType& out_inliers,
@@ -2051,8 +2054,9 @@ bool robustModelEstimationOne(MatchesPerDescType& out_inliers,
 """),
     (r"""            MatchesPerDescType inliers;
             GeometryFunctor geometricFilter = functor;  // use a copy since we are in a multi-thread context
+            std::mt19937 pairRandomNumberGenerator = createSeededGenerator(baseSeed, imagePair.first, imagePair.second);
             const EstimationStatus state =
-              geometricFilter.geometricEstimation(sfmData, regionsPerView, imagePair, putativeMatchesPerType, randomNumberGenerator, inliers);
+              geometricFilter.geometricEstimation(sfmData, regionsPerView, imagePair, putativeMatchesPerType, pairRandomNumberGenerator, inliers);
             if (state.hasStrongSupport)
             {
                 if (guidedMatching)
@@ -2065,7 +2069,8 @@ bool robustModelEstimationOne(MatchesPerDescType& out_inliers,
 #pragma omp critical
 """,
      r"""            MatchesPerDescType inliers;
-            if (robustModelEstimationOne(inliers, sfmData, regionsPerView, functor, imagePair, putativeMatchesPerType, randomNumberGenerator,
+            std::mt19937 pairRandomNumberGenerator = createSeededGenerator(baseSeed, imagePair.first, imagePair.second);
+            if (robustModelEstimationOne(inliers, sfmData, regionsPerView, functor, imagePair, putativeMatchesPerType, pairRandomNumberGenerator,
                                          guidedMatching, distanceRatio))  // cheshire (step 10a): the body, shared with FeatureMatching's overlap
             {
 #pragma omp critical
@@ -2145,8 +2150,9 @@ STEP10A_MAIN = [
 
 # 10b: a .desc file in one read when its descriptors are the vector's
 STEP10B_DESC = [
-    ("#include <vector>\n#include <exception>\n",
-     "#include <vector>\n#include <exception>\n#include <type_traits>  // cheshire: step 10b\n"),
+    # 3.4.0 (2472357) dropped <exception> from this block
+    ("#include <string>\n#include <vector>\n",
+     "#include <string>\n#include <vector>\n#include <type_traits>  // cheshire: step 10b\n"),
     (r"""    constexpr std::size_t oneDescSize = FileDescriptorT::static_size * sizeof(typename FileDescriptorT::bin_type);
 
     FileDescriptorT fileDescriptor;
@@ -2669,8 +2675,9 @@ static std::vector<char> cheshirePixelOutliers(const sfmData::SfMData& sfmData, 
 }
 
 /// eraseUnstablePoses' count of each pose's observations on every core: one map per block of landmarks, added up. The
-/// same integers; false, and nothing done, on one thread.
-static bool cheshirePoseCounts(const sfmData::SfMData& sfmData, std::map<IndexT, IndexT>& posesCount)
+/// same integers; false, and nothing done, on one thread. A landmark with fewer than minObservationsPerSupportingLandmark
+/// observations supports no pose (AliceVision 3.4.0, b739e96), as in the loop it replaces.
+static bool cheshirePoseCounts(const sfmData::SfMData& sfmData, std::map<IndexT, IndexT>& posesCount, const IndexT minObservationsPerSupportingLandmark)
 {
     const int threads = cheshireFilterThreads();
     if (threads < 2)
@@ -2688,6 +2695,8 @@ static bool cheshirePoseCounts(const sfmData::SfMData& sfmData, std::map<IndexT,
         std::map<IndexT, IndexT>& part = parts[b];
         for (std::size_t i = lo; i < hi; ++i)
         {
+            if (landmarks[i]->getObservations().size() < minObservationsPerSupportingLandmark)
+                continue;
             for (const auto& [viewId, obs] : landmarks[i]->getObservations())
             {
                 const IndexT poseId = sfmData.getView(viewId).getPoseId();
@@ -2703,6 +2712,8 @@ static bool cheshirePoseCounts(const sfmData::SfMData& sfmData, std::map<IndexT,
     {
         for (const auto& [idLandmark, landmark] : sfmData.getLandmarks())
         {
+            if (landmark.getObservations().size() < minObservationsPerSupportingLandmark)
+                continue;
             for (const auto& [viewId, obs] : landmark.getObservations())
             {
                 const auto it = serial.find(sfmData.getView(viewId).getPoseId());
@@ -2745,7 +2756,7 @@ IndexT removeOutliersWithPixelResidualError(sfmData::SfMData& sfmData,
 """),
     ("    // Count occurrence of the poses in the Landmark observations\n    for (const auto & [idLandmark, landmark] : landmarks)\n",
      "    // Count occurrence of the poses in the Landmark observations\n"
-     "    if (!cheshirePoseCounts(sfmData, posesCount))  // cheshire (step 10d): on every core, the same counts\n"
+     "    if (!cheshirePoseCounts(sfmData, posesCount, minObservationsPerSupportingLandmark))  // cheshire (step 10d): on every core, the same counts\n"
      "    for (const auto & [idLandmark, landmark] : landmarks)\n"),
 ]
 
@@ -3203,52 +3214,6 @@ void SgmDepthList::getMinMaxMidNbDepthFromSfM(float& out_min, float& out_max, fl
 """),
 ]
 
-# 10i: the new engine's next-best-views ranking a total order (score, then view id), as 5n made the legacy engine's: the
-# scores arrive from a parallel loop in the order the threads finish and std::sort left equal scores in that order, so
-# which of them made a round's cutoff followed the threads - the False Door's SfMExpanding parted from run to run there
-STEP10I_POLICY = [
-    ("bool ExpansionPolicyLegacy::process(const sfmData::SfMData & sfmData, const track::TracksHandler & tracksHandler)\n",
-     r"""// cheshire (step 10i): the next-best views ranked by score, then by view id, as 5n ranks the legacy engine's. The scores
-// arrive from the parallel loop below in the order the threads finish, and std::sort left equal scores in that order, so
-// which of them made a round's cutoff followed the threads: two runs of the False Door's SfMExpanding took different
-// views into the same round and parted there. CHESHIRE_SFM_VIEW_TIEBREAK=0 for upstream's comparator (score only).
-static bool cheshireViewTieBreak()
-{
-    static const bool v = ::cheshire::env::flag("CHESHIRE_SFM_VIEW_TIEBREAK", true);
-    static const bool said = []() {
-        if (v)
-        {
-            ALICEVISION_LOG_INFO("cheshire: next-best views ranked by score, then by view id "
-                                 "(CHESHIRE_SFM_VIEW_TIEBREAK=0 for upstream's ties in the threads' order)");
-        }
-        return true;
-    }();
-    (void)said;
-    return v;
-}
-
-bool ExpansionPolicyLegacy::process(const sfmData::SfMData & sfmData, const track::TracksHandler & tracksHandler)
-"""),
-    ("""    //Sort views by decreasing scores
-    std::sort(vscoring.begin(), vscoring.end(), 
-                [](const ViewScoring & v1, const ViewScoring & v2) 
-                {
-                    return v1.score > v2.score;
-                });
-""", """    //Sort views by decreasing scores
-    const bool cheshireTieBreak = cheshireViewTieBreak();  // cheshire (step 10i)
-    std::sort(vscoring.begin(), vscoring.end(), 
-                [cheshireTieBreak](const ViewScoring & v1, const ViewScoring & v2) 
-                {
-                    if (cheshireTieBreak && v1.score == v2.score)  // cheshire (step 10i): ties by view id
-                    {
-                        return v1.id < v2.id;
-                    }
-                    return v1.score > v2.score;
-                });
-"""),
-]
-
 # 10j: a depth map tile's GPU work without a wait for the device on the host. Freeing the fused SGM pass's buffer
 # (hipFree, four times a tile) and destroying the colour optimisation's textures (hipDestroyTextureObject) each waited
 # for the device, so no tile's host work overlapped the previous tile's kernels. The fused pass now uses the stream's
@@ -3302,10 +3267,25 @@ Sgm::Sgm(const mvsUtils::MultiViewParams& mp,
 """),
     ("        _volumeAxisAcc_dmp.allocate(CudaSize<2>(maxTileSide, 1));\n",
      "        _volumeAxisAcc_dmp.allocate(CudaSize<2>(maxTileSide, 2));  // cheshire (step 10j): a second row, the fused pass's column minima\n"),
-    ("    // copy rc depth data in page-locked host memory\n",
-     r"""    // cheshire (step 10j): the previous copy out of this buffer done before it is refilled (the host runs ahead)
-    if (cheshireTileOverlap() && _cheshireDepthsCopied.recorded)
-        CHECK_CUDA_RETURN_ERROR(cudaEventSynchronize(_cheshireDepthsCopied.event));
+    # 3.4.0 waits for the whole stream here (the same race: the previous tile's copy out of _depths_hmh); with the tiles
+    # overlapping that would make the host wait for the previous tile's kernels again, so only the copy's event is waited for
+    ("""    // wait for the previous asynchronous copy of _depths_hmh on this stream (previous tile) to complete
+    // before overwriting the page-locked host buffer
+    CHECK_CUDA_RETURN_ERROR(cudaStreamSynchronize(_stream));
+
+    // copy rc depth data in page-locked host memory
+""",
+     r"""    // wait for the previous asynchronous copy of _depths_hmh on this stream (previous tile) to complete
+    // before overwriting the page-locked host buffer
+    // cheshire (step 10j): with the tiles overlapping (the host runs ahead) only that copy is waited for, on its event;
+    // the stream sync would wait for the previous tile's kernels too
+    if (cheshireTileOverlap())
+    {
+        if (_cheshireDepthsCopied.recorded)
+            CHECK_CUDA_RETURN_ERROR(cudaEventSynchronize(_cheshireDepthsCopied.event));
+    }
+    else
+        CHECK_CUDA_RETURN_ERROR(cudaStreamSynchronize(_stream));
 
     // copy rc depth data in page-locked host memory
 """),
@@ -4956,6 +4936,12 @@ STEP13A_RPK = [
 STEP13A_ACR = [
     (r"""    bool bACRansacMode = (precision == std::numeric_limits<double>::infinity());
 
+    // Buffers for bestNFALowerBound()
+    std::vector<std::size_t> binCount;
+    std::vector<double> binMin;
+    // Margin on the lower bound, in log10 units, so that rounding in log10() can never reject a better model
+    const double lowerBoundMargin = 1e-6;
+
     // Main estimation loop.
     for (std::size_t iter = 0; iter < nIter; ++iter)
     {
@@ -4969,6 +4955,12 @@ STEP13A_ACR = [
         kernel.fit(vec_sample, vec_models);
 """,
      r"""    bool bACRansacMode = (precision == std::numeric_limits<double>::infinity());
+
+    // Buffers for bestNFALowerBound()
+    std::vector<std::size_t> binCount;
+    std::vector<double> binMin;
+    // Margin on the lower bound, in log10 units, so that rounding in log10() can never reject a better model
+    const double lowerBoundMargin = 1e-6;
 
     // cheshire (step 13a): with a kernel that fits several samples at once (the 7-point fundamental's, Eigen's SVD in
     // AVX2 lanes), the next iterations' samples are drawn ahead, four at a time, as those iterations would draw them,
@@ -5250,85 +5242,6 @@ bool ImageDescriber_SIFT_popSIFT::cheshireUsable()
 ImageDescriber_SIFT_popSIFT::ImageDescriber_SIFT_popSIFT(const SiftParams& params, bool isOriented)
 """),
 ]
-# 16a (after 0.4.5): CPU SIFT's keypoints in the order one thread would add them. The descriptor loop pushes each
-# keypoint's features from an OpenMP critical section, so the order (and, through the unstable sort by scale that
-# follows, the order of ties and so which features the cap keeps) is the order the threads finish: three runs of the 41
-# views gave three digests. Each keypoint now fills a slot of its own, and the slots are appended in loop order after the
-# loop: upstream's single-threaded output, every run. CHESHIRE_SIFT_SORT=0 (the GPU path's 5c switch) keeps upstream's
-# arrival order.
-STEP16A_SIFT_CPP = [
-    ("""#pragma omp parallel for
-        for (int ii = 0; ii < static_cast<int>(filteredKeypointsIndex.size()); ++ii)
-        {
-            const int i = filteredKeypointsIndex[ii];
-""",
-     """        // cheshire (step 16a): each keypoint's features in a slot of its own, appended in loop order after the loop
-        static const bool cheshireSiftOrder = []() {
-            const bool on = ::cheshire::env::flag("CHESHIRE_SIFT_SORT", true);
-            if (on)
-                ALICEVISION_LOG_INFO("cheshire: CPU SIFT keypoints in the order one thread adds them (CHESHIRE_SIFT_SORT=0 for arrival order)");
-            else
-                ALICEVISION_LOG_INFO("cheshire: CPU SIFT keypoints in arrival order (CHESHIRE_SIFT_SORT=0)");
-            return on;
-        }();
-        struct CheshireSiftSlot
-        {
-            std::vector<Descriptor<T, 128>> descriptors;
-            std::vector<PointFeature> features;
-            std::vector<float> peaks;
-        };
-        std::vector<CheshireSiftSlot> cheshireSlots(cheshireSiftOrder ? filteredKeypointsIndex.size() : 0);
-
-#pragma omp parallel for
-        for (int ii = 0; ii < static_cast<int>(filteredKeypointsIndex.size()); ++ii)
-        {
-            const int i = filteredKeypointsIndex[ii];
-"""),
-    ("""                vl_sift_calc_keypoint_descriptor(filt, &vlFeatDescriptor[0], keys + i, angles[q]);
-                convertSIFT<T>(&vlFeatDescriptor[0], descriptor, params._rootSift);
-
-#pragma omp critical
-                {
-                    regionsCasted->Descriptors().push_back(descriptor);
-                    regionsCasted->Features().push_back(fp);
-                    featuresPeakValue.push_back(keys[i].peak_value);
-                }
-            }
-        }
-""",
-     """                vl_sift_calc_keypoint_descriptor(filt, &vlFeatDescriptor[0], keys + i, angles[q]);
-                convertSIFT<T>(&vlFeatDescriptor[0], descriptor, params._rootSift);
-
-                if (cheshireSiftOrder)
-                {
-                    CheshireSiftSlot& slot = cheshireSlots[ii];
-                    slot.descriptors.push_back(descriptor);
-                    slot.features.push_back(fp);
-                    slot.peaks.push_back(keys[i].peak_value);
-                }
-                else
-                {
-#pragma omp critical
-                    {
-                        regionsCasted->Descriptors().push_back(descriptor);
-                        regionsCasted->Features().push_back(fp);
-                        featuresPeakValue.push_back(keys[i].peak_value);
-                    }
-                }
-            }
-        }
-        for (const CheshireSiftSlot& slot : cheshireSlots)  // empty unless cheshireSiftOrder
-        {
-            for (std::size_t k = 0; k < slot.features.size(); ++k)
-            {
-                regionsCasted->Descriptors().push_back(slot.descriptors[k]);
-                regionsCasted->Features().push_back(slot.features[k]);
-                featuresPeakValue.push_back(slot.peaks[k]);
-            }
-        }
-"""),
-]
-
 # 16b (after 0.4.5): the CPU matcher's kd-trees from AliceVision's random_seed on every FLANN. ArrayMatcher_kdtreeFlann
 # sets the index's "random_seed" to 1, and AliceVision's FLANN fork (the Linux superbuild) shuffles each randomized tree
 # from it, so the Linux CPU matcher repeats. Stock FLANN 1.9.2 (vcpkg, the Windows deps) ignores the parameter and
@@ -5728,8 +5641,8 @@ TRACKED = [
     "src/aliceVision/sfm/pipeline/expanding/ExpansionProcess.cpp",  # 9a
     "src/software/pipeline/main_relativePoseEstimating.cpp",  # 9a
     "src/aliceVision/sfm/pipeline/expanding/ExpansionChunk.cpp",  # 9b
-    "src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp",  # 9c
-    "src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.hpp",  # 9c
+    "src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp",  # 9c (upstream's now: only checked; reset so an old 9c goes)
+    "src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.hpp",  # 9c (as above)
     "src/software/utils/main_exportImages.cpp",  # 9d
     "src/aliceVision/dataio/json.hpp",  # 9e
     "src/aliceVision/track/trackIO.cpp",  # 9h
@@ -5757,6 +5670,7 @@ TRACKED = [
     "src/aliceVision/depthMap/cuda/host/utils.hpp",  # 17a
     "src/aliceVision/depthMap/cuda/host/utils.cpp",  # 17a
     "src/aliceVision/depthMap/computeOnMultiGPUs.cpp",  # 17a
+    "src/aliceVision/system/cpu.cpp",  # 3e
 ]
 
 
@@ -6104,45 +6018,9 @@ endif()
           "# ==============================================================================\n# SYCL/AdaptiveCpp\n",
           hip_block, after=False)
 
-    # 3c. Bundle search paths. Two upstream defects in one line of the `bundle` target:
-    #     it passes -DBUNDLE_LIBS_PATHS=${BUNDLE_LIBS_PATHS} unquoted AND without VERBATIM.
-    #     Unquoted, the CMake list expands into separate command-line arguments, so
-    #     MakeBundle.cmake receives only the FIRST path and silently drops the rest - the CUDA
-    #     toolkit's lib64 has never actually been on that search path. Quoting alone is not
-    #     enough either: ninja runs the command through sh, where the semicolons separate
-    #     commands, and sh then tries to execute the paths ("Permission denied"). The COMMAND
-    #     form with VERBATIM makes CMake escape each argument for the native shell, which is
-    #     also correct for the Windows bundles.
-    #
-    #     Invisible for as long as every dependency was resolvable some other way; PopSIFT,
-    #     installed outside the deps prefix, is the first one that was not.
-    #     Upstream bug, not ours - candidate for a PR alongside #2179 / #2181.
-    top = AV / "CMakeLists.txt"
-    t = top.read_text(encoding="utf-8")
-    if "VERBATIM" not in t:
-        nl_top = "\r\n" if "\r\n" in t else "\n"
-        old_bundle = (
-            "add_custom_target(bundle" + nl_top
-            + "    ${CMAKE_COMMAND}" + nl_top
-            + "    -DBUNDLE_INSTALL_PREFIX=${ALICEVISION_BUNDLE_PREFIX}" + nl_top
-            + "    -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}" + nl_top
-            + "    -DBUNDLE_LIBS_PATHS=${BUNDLE_LIBS_PATHS}" + nl_top
-            + "    -DCMAKE_INSTALL_LIBDIR=${CMAKE_INSTALL_LIBDIR}" + nl_top
-            + "    -P ${CMAKE_CURRENT_SOURCE_DIR}/src/cmake/MakeBundle.cmake" + nl_top
-            + ")" + nl_top)
-        assert t.count(old_bundle) == 1, "bundle target block not found once in CMakeLists.txt"
-        new_bundle = (
-            "add_custom_target(bundle" + nl_top
-            + "    COMMAND ${CMAKE_COMMAND}" + nl_top
-            + "    -DBUNDLE_INSTALL_PREFIX=${ALICEVISION_BUNDLE_PREFIX}" + nl_top
-            + "    -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}" + nl_top
-            + "    \"-DBUNDLE_LIBS_PATHS=${BUNDLE_LIBS_PATHS}\"" + nl_top
-            + "    -DCMAKE_INSTALL_LIBDIR=${CMAKE_INSTALL_LIBDIR}" + nl_top
-            + "    -P ${CMAKE_CURRENT_SOURCE_DIR}/src/cmake/MakeBundle.cmake" + nl_top
-            + "    VERBATIM" + nl_top
-            + ")" + nl_top)
-        t = t.replace(old_bundle, new_bundle, 1)
-        top.write_text(t, encoding="utf-8", newline="")
+    # 3c (dropped with the move to 3.4.0). The `bundle` target passed -DBUNDLE_LIBS_PATHS unquoted and without
+    #     VERBATIM, so MakeBundle.cmake saw only the first search path (issue #2182). Upstream quotes it and adds
+    #     VERBATIM since a60c4a8 (#2232, in 3.4.0), so the step had nothing left to do.
 
     # 3d. The install RUNPATH on Linux. Upstream writes it as "\\$ORIGIN/../lib;\\$ORIGIN", and in a quoted CMake argument
     #     "\\" is a literal backslash, so every binary and library got the RUNPATH `\$ORIGIN/../lib:\$ORIGIN`, which the
@@ -6158,6 +6036,17 @@ endif()
         cml.write_text(t.replace(old_rp, new_rp, 1), encoding="utf-8", newline="\n")
     elif new_rp not in t:
         sys.exit("the install RUNPATH line was not found in src/CMakeLists.txt (moved or changed upstream?)")
+
+    # 3e. The core count on Windows. system/cpu.cpp picks its get_total_cpus() by `#ifdef __WINDOWS__`, a macro only
+    #     system.hpp defines, and 2472357 ("Massive removal of unused includes", in 3.4.0) took that include out. On
+    #     Windows the fallback then returns 1, HardwareContext::getMaxThreads() says 1, and every program that calls
+    #     omp_set_num_threads(hwc.getMaxThreads()) - sfmExpanding, incrementalSfM, relativePoseEstimating,
+    #     tracksBuilding, texturing and more - runs on one thread; FeatureExtractor sizes its jobs from it too. The
+    #     "Detected core count: 1" line shows it (stock Meshroom 2026.1.0 for Windows does the same). Found on the
+    #     3.4.0 gate: SfMExpanding's threaded filters (10d) and NACRANSAC batches (9b) saw one core and stood down.
+    patch(AV / "src/aliceVision/system/cpu.cpp",
+          '#include "cpu.hpp"\n',
+          '#include "system.hpp"  // cheshire: step 3e - defines __WINDOWS__, which picks get_total_cpus() below\n')
 
     # 4. depthMap/CMakeLists.txt: HIP source handling + link line
     dm = AV / "src/aliceVision/depthMap/CMakeLists.txt"
@@ -6480,7 +6369,7 @@ endif()
     patch(gfp, '#include <boost/atomic/atomic_ref.hpp>' + NL,
           '#ifdef ALICEVISION_HAVE_GPU_FILTER' + NL + '#include "aliceVision/fuseCut/gpu/graphVoteGPU.hpp"  // cheshire' + NL + '#include <cstdlib>' + NL + '#include <cmath>' + NL + '#endif' + NL)
     patch(gfp, """    // choose random order to prevent waiting
-    const unsigned int seed = (unsigned int)_mp.userParams.get<unsigned int>("delaunaycut.seed", 0);
+    const int seed = _mp.userParams.get<int>("delaunaycut.seed", -1);
 """, """#ifdef ALICEVISION_HAVE_GPU_FILTER
     // cheshire: the same rays on the GPU, one thread each (CHESHIRE_GPU_VOTE=0 for the CPU loop below)
     if (gpu::voteAvailable())
@@ -6545,12 +6434,12 @@ endif()
     }
 #endif
     // choose random order to prevent waiting
-    const unsigned int seed = (unsigned int)_mp.userParams.get<unsigned int>("delaunaycut.seed", 0);
+    const int seed = _mp.userParams.get<int>("delaunaycut.seed", -1);
 """, after=False)
     t = gfp.read_text(encoding="utf-8")
     # patch() inserted the block before the anchor and left the anchor: drop the duplicated two lines
     dup = """    // choose random order to prevent waiting
-    const unsigned int seed = (unsigned int)_mp.userParams.get<unsigned int>("delaunaycut.seed", 0);
+    const int seed = _mp.userParams.get<int>("delaunaycut.seed", -1);
 """
     first = t.find(dup); second = t.find(dup, first + len(dup))
     if second != -1:
@@ -7503,17 +7392,17 @@ CheshireDepthMapCache& cheshireDepthMaps() { static CheshireDepthMapCache c; ret
     pc = AV / "src/aliceVision/fuseCut/PointCloud.cpp"
     t = pc.read_text(encoding="utf-8")
     if "CHESHIRE_GRID_RANDOM" not in t:
-        old = ("    const unsigned int seed = (unsigned int)_mp.userParams.get<unsigned int>(\"delaunaycut.seed\", 0);" + NL
-               + "    std::mt19937 generator(seed != 0 ? seed : std::random_device{}());" + NL)
+        old = ("    const int seed = _mp.userParams.get<int>(\"delaunaycut.seed\", -1);" + NL
+               + "    std::mt19937 generator(seed == -1 ? std::random_device{}() : seed);" + NL)
         if t.count(old) != 1:
             sys.exit("addGridHelperPoints generator not found once")
-        new = ("    const unsigned int seed = (unsigned int)_mp.userParams.get<unsigned int>(\"delaunaycut.seed\", 0);" + NL
+        new = ("    const int seed = _mp.userParams.get<int>(\"delaunaycut.seed\", -1);" + NL
                + "    // cheshire: an unset seed drew from std::random_device, so the helper points, and every" + NL
                + "    // mesh built on them, differed from run to run. A fixed value is used instead;" + NL
                + "    // --seed and CHESHIRE_GRID_RANDOM=1 both still ask for something else." + NL
                + "    const bool cheshireGridOld = ::cheshire::env::flag(\"CHESHIRE_GRID_OLD\");" + NL
                + "    const bool cheshireGridRandom = ::cheshire::env::flag(\"CHESHIRE_GRID_RANDOM\");" + NL
-               + "    const unsigned int cheshireSeed = seed != 0 ? seed : (cheshireGridRandom ? std::random_device{}() : 1u);" + NL
+               + "    const unsigned int cheshireSeed = seed != -1 ? (unsigned int)seed : (cheshireGridRandom ? std::random_device{}() : 1u);" + NL
                + "    std::mt19937 generator(cheshireSeed);" + NL)
         t = t.replace(old, new, 1)
 
@@ -8793,6 +8682,7 @@ CheshireDepthMapCache& cheshireDepthMaps() { static CheshireDepthMapCache c; ret
         if t.count(inc) != 1:
             sys.exit("cameraUndistortImage include not found once in main_prepareDenseScene.cpp")
         t = t.replace(inc, inc + r"""#include <atomic>   // cheshire: CHESHIRE_PDS_PROFILE
+#include <aliceVision/alicevision_omp.hpp>  // omp_get_max_threads; 3.4.0 (2472357) dropped the file's own include
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -8859,6 +8749,7 @@ inline long long cheshireUsSince(std::chrono::steady_clock::time_point t)
         if t.count(inc) != 1:
             sys.exit("io.hpp include not found once in cameraUndistortImage.hpp")
         helper = r"""#include <cstdlib>   // cheshire: undistortion map cache (scripts/apply_hip_patch.py, step 5h)
+#include <aliceVision/system/Logger.hpp>  // the helper logs; 3.4.0 (2472357) dropped this header's own include
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -9201,11 +9092,11 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
         if t.count(old) != 1:
             sys.exit("projection.hpp include not found once in BundleAdjustmentCeres.cpp")
         t = t.replace(old, old + "#include <aliceVision/sfm/bundle/costfunctions/projectionCheshire.hpp>  // cheshire: step 5m" + NL, 1)
-        old = "ceres::CostFunction* costFunction = ProjectionErrorFunctor::createCostFunction(intrinsic, observation);"
+        old = "ceres::CostFunction* costFunction = ProjectionErrorFunctor<true>::createCostFunction(intrinsic, observation);"
         if t.count(old) != 1:
             sys.exit("rig projection createCostFunction call not found once in BundleAdjustmentCeres.cpp")
         t = t.replace(old, "ceres::CostFunction* costFunction = cheshire::createProjectionCost(true, intrinsic, observation);  // cheshire: step 5m", 1)
-        old = "ceres::CostFunction* costFunction = ProjectionSimpleErrorFunctor::createCostFunction(intrinsic, observation);"
+        old = "ceres::CostFunction* costFunction = ProjectionErrorFunctor<false>::createCostFunction(intrinsic, observation);"
         if t.count(old) != 1:
             sys.exit("simple projection createCostFunction call not found once in BundleAdjustmentCeres.cpp")
         t = t.replace(old, "ceres::CostFunction* costFunction = cheshire::createProjectionCost(false, intrinsic, observation);  // cheshire: step 5m", 1)
@@ -9223,7 +9114,9 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
     #     blocks in one array and an ordering group per block so Ceres never orders by pointer, a
     #     total order in the next-best-views sort, and CHESHIRE_SFM_DETERMINISTIC=1 for one Ceres
     #     thread (CHESHIRE_BA_THREADS=n explicitly; CHESHIRE_SFM_TASK_SEED=0 restores upstream's
-    #     shared generator).
+    #     shared generator). Since AliceVision 3.4.0 (#2226) upstream seeds the triangulation per
+    #     track and breaks the next-views ties itself; 5n keeps only the resection's generator per
+    #     view (upstream's legacy resection still shares the engine's generator across threads).
     shutil.copy2(ROOT / "hip" / "port" / "sfm_ba" / "deterministic.hpp", AV / "src/aliceVision/sfm/deterministic.hpp")
 
     re_hpp = AV / "src/aliceVision/sfm/pipeline/ReconstructionEngine.hpp"
@@ -9262,20 +9155,14 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
              + "    std::mt19937 cheshireTaskGenerator = cheshire::taskGenerator(_cheshireSeed, 1, viewId, _resectionId);" + NL
              + "    std::mt19937& cheshireGenerator = cheshire::taskSeedEnabled() ? cheshireTaskGenerator : _randomNumberGenerator;" + NL
              + t[i:j] + "cheshireGenerator," + t[j + len("_randomNumberGenerator,"):])
-        # triangulation: a generator per (track, pass)
-        old = "            multiview::TriangulateNViewLORANSAC(features, Ps, _randomNumberGenerator, X_homogeneous, &inliersIndex, 8.0);"
-        if t.count(old) != 1:
-            sys.exit("TriangulateNViewLORANSAC call not found once in ReconstructionEngine_sequentialSfM.cpp")
-        t = t.replace(old, r"""            // cheshire (step 5n): this track's own generator, the same on any thread
-            std::mt19937 cheshireTaskGenerator = cheshire::taskGenerator(_cheshireSeed, 2, trackId, _resectionId);
-            std::mt19937& cheshireGenerator = cheshire::taskSeedEnabled() ? cheshireTaskGenerator : _randomNumberGenerator;
-            multiview::TriangulateNViewLORANSAC(features, Ps, cheshireGenerator, X_homogeneous, &inliersIndex, 8.0);""".replace("\n", NL), 1)
-        # next-best-views: a total order (score, then view id) instead of ties by arrival
-        old = "        return std::get<2>(t1) > std::get<2>(t2);"
-        if t.count(old) != 1:
-            sys.exit("findConnectedViews comparator not found once in ReconstructionEngine_sequentialSfM.cpp")
-        t = t.replace(old, "        // cheshire (step 5n): ties by view id, not by the order the threads finished in" + NL
-                      + "        return std::get<2>(t1) != std::get<2>(t2) ? std::get<2>(t1) > std::get<2>(t2) : std::get<0>(t1) < std::get<0>(t2);", 1)
+        # triangulation and the next-best-views order: AliceVision 3.4.0 does both itself (#2226, 2d86756: a
+        # generator per track from createSeededGenerator(baseSeed, trackId), baseSeed drawn once per call from the
+        # engine's generator; ties broken on the view id), the same scheme Cheshire's step 5n introduced, so 5n
+        # leaves them to upstream and the triangulation draws what stock 3.4.0 draws. Check that they are there.
+        for old in ("std::mt19937 trackRandomNumberGenerator = createSeededGenerator(baseSeed, trackId);",
+                    "        return std::get<0>(t1) < std::get<0>(t2);"):
+            if t.count(old) != 1:
+                sys.exit("upstream's repeatable triangulation / next-views order not found once in ReconstructionEngine_sequentialSfM.cpp (5n)")
         eng.write_text(t, encoding="utf-8", newline="")
 
     bah = AV / "src/aliceVision/sfm/bundle/BundleAdjustmentCeres.hpp"
@@ -9627,11 +9514,11 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
                + "                params.push_back(poseBlockPtr);" + NL
                + "                params.push_back(landmarkBlockPtr);" + NL
                + NL
-               + "                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, weightedLossFunction, params);" + NL)
+               + "                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, getLossFunction(observation.getWeight()), params);" + NL)
         if t.count(old) != 1:
             sys.exit("simple-case params block not found once (5q)")
         t = t.replace(old, ("                double* params[4] = {intrinsicBlockPtr, distortionBlockPtr, poseBlockPtr, landmarkBlockPtr};  // cheshire (step 5q): no vector per observation" + NL
-                            + "                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, weightedLossFunction, params, 4);" + NL), 1)
+                            + "                ceres::ResidualBlockId blockId = problem.AddResidualBlock(costFunction, getLossFunction(observation.getWeight()), params, 4);" + NL), 1)
         if "#include <unordered_map>" not in t:
             inc0 = t.index("#include")
             t = t[:inc0] + "#include <unordered_map>  // cheshire: step 5q" + NL + t[inc0:]
@@ -9669,6 +9556,9 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
         bool constant = false;
         std::vector<CheshireObs> obs;
     };
+    // its losses, Cheshire's: the problem does not own them (persistent.inc); declared first, so freed after it
+    std::unique_ptr<ceres::LossFunction> _cheshirePersistLoss;
+    std::map<double, std::unique_ptr<ceres::LossFunction>> _cheshirePersistScaledLosses;
     std::unique_ptr<ceres::Problem> _cheshireProblem;
     std::map<IndexT, CheshireLandmarkRec> _cheshireLandmarkRecs;
     std::size_t _cheshireSlab = 0;
@@ -10512,31 +10402,25 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
             sys.exit("step 6p: cmath include not found once in GraphFiller.cpp")
         gfc.write_text(t.replace(inc, inc + "#include <iomanip>  // cheshire (step 6p)" + NL + "#include <type_traits>" + NL + "#include <algorithm>" + NL, 1), encoding="utf-8", newline="")
 
-    # 5b. Let the CUDA architecture list be chosen. Upstream FORCEs "all-major", which on CUDA 12.9
-    #     means real code for sm_50/60/70/80/90 plus PTX - five device compilations of every .cu
-    #     when the cards in front of us are both compute 6.1. FORCE beats -D on the command line, so
-    #     this has to be patched rather than passed. Upstream's default is kept when the variable is
-    #     unset, so the HIP build and anyone building for a spread of cards is unaffected.
+    # 5b. Let the CUDA architecture list be chosen from the environment. Upstream's default is "all-major",
+    #     which on CUDA 12.9 means real code for sm_50/60/70/80/90 plus PTX - five device compilations of every
+    #     .cu when the cards in front of us are both compute 6.1. Until 3.4.0 upstream FORCEd it (so -D could
+    #     not win); 3.4.0 sets it before enable_language(CUDA) without FORCE, so -DCMAKE_CUDA_ARCHITECTURES now
+    #     works too. The build scripts set CHESHIRE_CUDA_ARCHS, which still wins here; unset, upstream's
+    #     default (or -D) holds, so the HIP build and anyone building for a spread of cards is unaffected.
     av = AV / "src/CMakeLists.txt"
     t = av.read_text(encoding="utf-8")
     if "CHESHIRE_CUDA_ARCHS" not in t:
         nl_av = "\r\n" if "\r\n" in t else "\n"
-        old = ('    set(CMAKE_CUDA_ARCHITECTURES' + nl_av
-               + '        "all-major"' + nl_av
-               + '        CACHE STRING "CUDA architectures used to build AliceVision" FORCE' + nl_av
-               + '    )' + nl_av)
+        old = '        set(CMAKE_CUDA_ARCHITECTURES "all-major" CACHE STRING "CUDA architectures used to build AliceVision")' + nl_av
         if t.count(old) != 1:
-            sys.exit("CMAKE_CUDA_ARCHITECTURES block not found once in src/CMakeLists.txt")
-        new = ('    # cheshire: CHESHIRE_CUDA_ARCHS overrides the architecture list (e.g. 61 for' + nl_av
-               + '    # Pascal). Upstream FORCEs all-major, so -D on the command line cannot win.' + nl_av
-               + '    if (DEFINED ENV{CHESHIRE_CUDA_ARCHS})' + nl_av
-               + '        set(CMAKE_CUDA_ARCHITECTURES' + nl_av
-               + '            "$ENV{CHESHIRE_CUDA_ARCHS}"' + nl_av
-               + '            CACHE STRING "CUDA architectures used to build AliceVision" FORCE' + nl_av
-               + '        )' + nl_av
-               + '    else()' + nl_av
-               + old.rstrip(nl_av) + nl_av
-               + '    endif()' + nl_av)
+            sys.exit("CMAKE_CUDA_ARCHITECTURES line not found once in src/CMakeLists.txt")
+        new = ('        # cheshire (step 5b): CHESHIRE_CUDA_ARCHS picks the architecture list (e.g. 61 for Pascal)' + nl_av
+               + '        if (DEFINED ENV{CHESHIRE_CUDA_ARCHS})' + nl_av
+               + '            set(CMAKE_CUDA_ARCHITECTURES "$ENV{CHESHIRE_CUDA_ARCHS}" CACHE STRING "CUDA architectures used to build AliceVision" FORCE)' + nl_av
+               + '        else()' + nl_av
+               + '    ' + old
+               + '        endif()' + nl_av)
         t = t.replace(old, new, 1)
         av.write_text(t, encoding="utf-8", newline="")
 
@@ -10571,11 +10455,15 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
             "    set(CHESHIRE_JPG_LINK CheshireJPG)",
             "endif()", "", ""])
         t = t.replace(anchor, block + anchor, 1)
-        priv = "        OpenEXR::OpenEXR" + nl_i + ")" + nl_i
+        # 3.4.0 (46b2445) put PRIVATE_DEFINITIONS (the OCIO install directory) after the PRIVATE_LINKS
+        priv = "        OpenEXR::OpenEXR" + nl_i + "    PRIVATE_DEFINITIONS" + nl_i
         if t.count(priv) != 1:
             sys.exit("step 6r: the image library's PRIVATE_LINKS end not found once in image/CMakeLists.txt")
-        t = t.replace(priv, "        OpenEXR::OpenEXR" + nl_i + "        ${CHESHIRE_JPG_LINK}" + nl_i + ")" + nl_i
-                      + "if (CHESHIRE_JPG_LINK)" + nl_i + "    target_compile_definitions(aliceVision_image PRIVATE CHESHIRE_HAVE_JPG=1)" + nl_i
+        t = t.replace(priv, "        OpenEXR::OpenEXR" + nl_i + "        ${CHESHIRE_JPG_LINK}" + nl_i + "    PRIVATE_DEFINITIONS" + nl_i, 1)
+        end = '        -DALICEVISION_INSTALL_DATADIR="${CMAKE_INSTALL_FULL_DATADIR}"' + nl_i + ")" + nl_i
+        if t.count(end) != 1:
+            sys.exit("step 6r: the end of the image library's alicevision_add_library not found once in image/CMakeLists.txt")
+        t = t.replace(end, end + "if (CHESHIRE_JPG_LINK)" + nl_i + "    target_compile_definitions(aliceVision_image PRIVATE CHESHIRE_HAVE_JPG=1)" + nl_i
                       + "endif()" + nl_i, 1)
         icm.write_text(t, encoding="utf-8", newline="")
     t = iop.read_text(encoding="utf-8")
@@ -10943,20 +10831,18 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
                 t = t.replace(old, new, 1)
         f9b.write_text(t, encoding="utf-8", newline="")
 
-    # 9c (after 0.3.9). 5n's generator per task for SfMExpanding's triangulation: each track's LO-RANSAC draws from its
-    #     own generator, derived from (the caller's seed, triangulation, the track, the call), instead of the one the
-    #     OpenMP loop shared, so SfMExpanding is the same on every run and every thread count. CHESHIRE_SFM_TASK_SEED=0
-    #     restores the shared generator, as for the legacy engine. deterministic.hpp is 5n's copy.
-    for rel, pairs in (("src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.hpp", STEP9C_TRI_HPP),
-                       ("src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp", STEP9C_TRI_CPP)):
-        f9c = AV / rel
-        t = f9c.read_text(encoding="utf-8")
-        if "step 9c" not in t:
-            for old, new in pairs:
-                if t.count(old) != 1:
-                    sys.exit(f"an anchor of the triangulation's generators not found once in {rel} (9c)")
-                t = t.replace(old, new, 1)
-        f9c.write_text(t, encoding="utf-8", newline="")
+    # 9c (after 0.3.9; upstream's since AliceVision 3.4.0). 5n's generator per task for SfMExpanding's triangulation:
+    #     each track's LO-RANSAC drew from the one generator the OpenMP loop shared. AliceVision 3.4.0 (#2226, e6aa1eb)
+    #     does it itself: one draw from the caller's generator per call (baseSeed), then createSeededGenerator(baseSeed,
+    #     trackId) per track, so SfMExpanding is the same on every run and every thread count with stock's own draws.
+    #     Cheshire's version (a copy's first draw, then cheshire::taskGenerator(seed, 2, track, pass)) is dropped so the
+    #     triangulation draws what stock 3.4.0 draws; CHESHIRE_SFM_TASK_SEED no longer applies here. Check it is there.
+    f9c = AV / "src/aliceVision/sfm/pipeline/expanding/SfmTriangulation.cpp"
+    t = f9c.read_text(encoding="utf-8")
+    for old in ("    const std::mt19937::result_type baseSeed = randomNumberGenerator();",
+                "        std::mt19937 trackRandomNumberGenerator = createSeededGenerator(baseSeed, trackId);"):
+        if t.count(old) != 1:
+            sys.exit("upstream's generator per track not found once in SfmTriangulation.cpp (9c)")
 
     # 9d (after 0.3.9). ExportImages as PrepareDenseScene: one image per thread on every core (CHESHIRE_EXPORT_THREADS),
     #     its EXR files at ZIP level 1 (CHESHIRE_EXPORT_EXR_COMPRESSION, "default" for upstream's) and deflated with
@@ -11141,17 +11027,13 @@ inline std::shared_ptr<const std::vector<Vec2>> mapFor(const IntrinsicBase* intr
                 t = t.replace(old, new, 1)
         f10h.write_text(t, encoding="utf-8", newline="")
 
-    # 10i (after 0.4.0). The new engine's next-best-views ranking (ExpansionPolicyLegacy) a total order, score then view
-    #     id, as 5n made the legacy engine's; CHESHIRE_SFM_VIEW_TIEBREAK=0 for upstream's comparator. Before 6q, which
-    #     gives the file its env.h include.
+    # 10i (after 0.4.0; upstream's since AliceVision 3.4.0). The new engine's next-best-views ranking (ExpansionPolicyLegacy)
+    #     a total order, score then view id, as 5n made the legacy engine's. AliceVision 3.4.0 (#2226, 42c3133) sorts the
+    #     same way itself, so the step only checks it is there; CHESHIRE_SFM_VIEW_TIEBREAK no longer exists.
     f10i = AV / "src/aliceVision/sfm/pipeline/expanding/ExpansionPolicyLegacy.cpp"
     t = f10i.read_text(encoding="utf-8")
-    if "step 10i" not in t:
-        for old, new in STEP10I_POLICY:
-            if t.count(old) != 1:
-                sys.exit("an anchor of the next-best-views ranking not found once in ExpansionPolicyLegacy.cpp (10i)")
-            t = t.replace(old, new, 1)
-    f10i.write_text(t, encoding="utf-8", newline="")
+    if t.count("                    return v1.id < v2.id;") != 1:
+        sys.exit("upstream's next-best-views tie break not found once in ExpansionPolicyLegacy.cpp (10i)")
 
     # 10j (after 0.4.0). A depth map tile without a wait for the device on the host: the fused SGM pass's column minima in
     #     the stream's own buffer (hip/port/sgm_fused/loop.cu.txt, applied in 1d; Sgm's axis accumulator gets a second
@@ -11396,15 +11278,13 @@ void cheshireResidentEnd(void* scope)
                 t = t.replace(old, new, 1)
         f15a.write_text(t, encoding="utf-8", newline="")
 
-    # 16a (after 0.4.5). CPU SIFT's keypoints in loop order instead of thread-finish order (STEP16A_SIFT_CPP).
+    # 16a (after 0.4.5; upstream's since AliceVision 3.4.0). CPU SIFT's keypoints in loop order instead of thread-finish
+    #     order. AliceVision 3.4.0 (#2226, e4149d2) does it itself, a slot per keypoint appended in keypoint order, the
+    #     order step 16a gave, so the step only checks it is there. CHESHIRE_SIFT_SORT=0 now only concerns the GPU path (5c).
     f16a = AV / "src/aliceVision/feature/sift/SIFT.cpp"
     t = f16a.read_text(encoding="utf-8")
-    if "step 16a" not in t:
-        for old, new in STEP16A_SIFT_CPP:
-            if t.count(old) != 1:
-                sys.exit("an anchor of CPU SIFT's keypoint order not found once in SIFT.cpp (16a)")
-            t = t.replace(old, new, 1)
-    f16a.write_text(t, encoding="utf-8", newline="")
+    if t.count("std::vector<std::vector<PointFeature>> featuresPerKeypoint(filteredKeypointsIndex.size());") != 1:
+        sys.exit("upstream's CPU SIFT keypoint order not found once in SIFT.cpp (16a)")
 
     # 16b (after 0.4.5). The CPU matcher's kd-trees from random_seed on a FLANN that ignores it (STEP16B_*).
     f16b = AV / "src/aliceVision/matching/ArrayMatcher_kdtreeFlann.hpp"

@@ -61,6 +61,9 @@ if not exist "%LLVMLIB%" set LLVMLIB=%R%/tools/venv-rocm/Lib/site-packages/_rocm
 
 rem OpenMP from the active toolset at every configure: the cache otherwise keeps the folder of the toolset it was
 rem first configured with, and a Build Tools update that removes that folder breaks the link (2026-11-28).
+rem AliceVision 3.4.0 (0370b81) also looks for LLVM's own libomp.lib (vcpkg port llvm-openmp) and, finding none in
+rem these deps, warns that it links the toolset's runtime: expected. package_windows.py ships LLVM's build of that
+rem runtime under the toolset's name (third_party/llvm-openmp), so the package redistributes nothing it may not.
 cmake -S "%R%/third_party/aliceVision" -B "%BLD%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
   "-DCMAKE_EXE_LINKER_FLAGS=%STLC%/stlcompat.lib" ^
   "-DOpenMP_libomp_LIBRARY=%VCToolsInstallDir:\=/%lib/x64/libomp.lib" ^
@@ -78,7 +81,7 @@ cmake -S "%R%/third_party/aliceVision" -B "%BLD%" -G Ninja -DCMAKE_BUILD_TYPE=Re
   -DALICEVISION_USE_CUDA=OFF -DALICEVISION_USE_HIP=ON -DALICEVISION_USE_SYCL=OFF ^
   -DALICEVISION_USE_POPSIFT=%CHESHIRE_POPSIFT% "-DPopSift_DIR=%CHESHIRE_POPSIFT_DIR%" -DALICEVISION_USE_ONNX_GPU=OFF -DALICEVISION_USE_CCTAG=OFF ^
   -DALICEVISION_USE_OPENCV=OFF -DALICEVISION_USE_APRILTAG=OFF -DALICEVISION_BUILD_TESTS=OFF ^
-  -DALICEVISION_BUILD_DOC=OFF ^
+  -DALICEVISION_BUILD_DOC=OFF -DALICEVISION_USE_EMBREE=OFF ^
   -DLEMON_LIBRARY=LEMON::lemon ^
   %CHESHIRE_CMAKE_EXTRA% ^
   || exit /b 1

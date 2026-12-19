@@ -1188,6 +1188,14 @@ Plan, loosely, since the release date is not known:
    submodule, USD, 5r/5s/the ranking ties, and a harness whose default `photogrammetry` is the new chain.
    USD includes the Windows packages' plugin resources: both 0.4.0 zips ship USD's libraries without them, so a
    node told to write `.usda` (the nightly's SfMBootStrapping) exits 0x80000003 (found by the 0.4.0 gate, docs/04).
+   **Done 2026-12-18, after v0.4.7:** the submodule is at AliceVision v3.4.0 (5aa615b), the version Meshroom 2026.1
+   ships; both packages carry USD (2503046). 5r and 5s were carried onto 3.4.0 in the legacy engine only, and neither
+   was ported to SfmBundle, which needs neither: SfmBundle's solves take 7e's direct build, which has no Problem to
+   keep (5r is used only with `CHESHIRE_BA_DIRECT=0`), and 5s is an opt-in that measured no gain. The ranking ties
+   (10i), the triangulation and next-view seeding (part of 5n) and the CPU SIFT order (16a) went, because upstream's
+   #2226 and its NFA sort skip now do the same; the harness runs 2026.1's Photogrammetry as the new chain and its Legacy as the
+   old one. One package still pairs into all three Meshrooms (2023.3, 2025.1 and 2026.1, gated on both machines),
+   so no separate 2023.3 line is needed yet (docs/06, "AliceVision 3.4.0").
 
 Effect on the open items: in the new chain too, Grin leaves bundle adjustment at about 5 s of
 SfMExpanding on these sets, so the new pipeline adds nothing to the case for BA on the device
@@ -1413,7 +1421,8 @@ live: AliceVision's CTest suite or a data-driven suite on the Meshroom side.
   was reproduced by the maintainer on 2026-10-13 and the suggested `COMMAND` + quoted list + `VERBATIM` form
   folded into their open PR alicevision/AliceVision#2148 ("fix(bundle): fix MakeBundle and RPATH issues on
   Linux", review pending). The block it adds is the one step 3c writes, plus `USES_TERMINAL`; 3c is guarded by
-  `"VERBATIM" not in t`, so it skips itself once #2148 is in the submodule. Drop 3c then.
+  `"VERBATIM" not in t`, so it skips itself once #2148 is in the submodule. Drop 3c then. **Dropped 2026-12-18:**
+  3.4.0 has the quoted list and `VERBATIM` (a60c4a8, #2232), and 3c is gone from `apply_hip_patch.py`.
 - **Upstream PRs against the patch set: dry run 2026-10-14** (`scripts/dryrun_patch.py`, which runs
   `apply_hip_patch.py` on another checkout through `CHESHIRE_AV_DIR` and lists every anchor that misses).
   - **alicevision/AliceVision#2202** (camera model fixes, open): its 11 commits on our f2447d4 apply with **0** misses.

@@ -8,6 +8,8 @@
 # release through 0.4.4 shipped were configured with, read back from their CMakeCache (2026-10-10); the superbuild's
 # defaults turn the first two ON on Linux. SuiteSparse off keeps GPL CHOLMOD out of the bundles, and the bundles' Ceres
 # has always been CERES_NO_SUITESPARSE; pinning them makes a fresh superbuild (the jammy container) configure the same.
+# Embree and libwebp (both new, default ON, in AliceVision 3.4.0's superbuild) are pinned off as well: no AliceVision
+# program uses Embree, and OpenImageIO has always been built here without WebP.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 AV_DEV="$ROOT/third_party/aliceVision"
@@ -23,14 +25,18 @@ grep -q "include cstdint" "$ASSIMP_CMAKE" || sed -i 's|            -DASSIMP_BUIL
 # Ceres without CUDA, as every shipped Linux Ceres (CERES_NO_CUDA): the noble deps were built before the box had a CUDA
 # toolkit, so Ceres found none. Where one is installed (the jammy container), Ceres 2.2's USE_CUDA defaults ON, and its
 # configure failed there identifying nvcc (2026-10-10).
+# AliceVision 3.4.0's superbuild takes Ceres 2.3, whose options are WITH_*, and passes WITH_CUDA=OFF itself.
 CERES_CMAKE="$AV_DEV/src/cmake/deps/ceres.cmake"
-grep -q "USE_CUDA" "$CERES_CMAKE" || sed -i 's|            -DMINIGLOG=ON|            -DMINIGLOG=ON\n            -DUSE_CUDA:BOOL=OFF|' "$CERES_CMAKE"
-grep -q "USE_CUDA:BOOL=OFF" "$CERES_CMAKE" || { echo "could not pin USE_CUDA=OFF in $CERES_CMAKE" >&2; exit 1; }
+if ! grep -q "WITH_CUDA=OFF" "$CERES_CMAKE"; then
+  grep -q "USE_CUDA" "$CERES_CMAKE" || sed -i 's|            -DMINIGLOG=ON|            -DMINIGLOG=ON\n            -DUSE_CUDA:BOOL=OFF|' "$CERES_CMAKE"
+  grep -q "USE_CUDA:BOOL=OFF" "$CERES_CMAKE" || { echo "could not pin Ceres' CUDA off in $CERES_CMAKE" >&2; exit 1; }
+fi
 # ...and without SuiteSparse or LAPACK, as every shipped Linux Ceres (CERES_NO_SUITESPARSE, CERES_NO_LAPACK; sparse
 # solves through Eigen). AV_BUILD_SUITESPARSE/LAPACK=OFF below only stop the superbuild building its own; ceres.cmake
 # still asks Ceres for both, so Ceres took the system's wherever their devel packages were installed. On Fedora that
 # put FlexiBLAS in the bundle, which cannot find its backends from there, and every node aborted at startup (issue #9).
-sed -i 's|-DSUITESPARSE:BOOL=$<IF:$<PLATFORM_ID:Darwin>,OFF,ON>|-DSUITESPARSE:BOOL=OFF|; s|-DLAPACK:BOOL=ON|-DLAPACK:BOOL=OFF|' "$CERES_CMAKE"
+# (Ceres 2.2's SUITESPARSE/LAPACK, Ceres 2.3's WITH_SUITESPARSE/WITH_LAPACK)
+sed -i 's|-D\(WITH_\)\?SUITESPARSE:BOOL=$<IF:$<PLATFORM_ID:Darwin>,OFF,ON>|-D\1SUITESPARSE:BOOL=OFF|; s|-D\(WITH_\)\?LAPACK:BOOL=ON|-D\1LAPACK:BOOL=OFF|' "$CERES_CMAKE"
 grep -q "SUITESPARSE:BOOL=OFF" "$CERES_CMAKE" && grep -q "LAPACK:BOOL=OFF" "$CERES_CMAKE" || { echo "could not pin SuiteSparse and LAPACK off in $CERES_CMAKE" >&2; exit 1; }
 # zlib from its GitHub release: zlib.net serves only the latest release at its top level and moved 1.3.2 away, so the
 # superbuild's URL answers 404 (issue #9, 2026-12-12). The same tarball (the hash is unchanged); upstream made the same
@@ -88,6 +94,8 @@ cmake "$AV_DEV" \
   -DAV_BUILD_LAPACK:BOOL=OFF \
   -DAV_BUILD_XERCESC:BOOL=OFF \
   -DAV_BUILD_OPENMP:BOOL=OFF \
+  -DAV_BUILD_EMBREE:BOOL=OFF \
+  -DAV_BUILD_WEBP:BOOL=OFF \
   -DPython_EXECUTABLE="$(command -v python3)"
 cmake --build . --parallel "$JOBS"
 # the superbuild drops dependency tools into bin/; keep them out of the AliceVision bin

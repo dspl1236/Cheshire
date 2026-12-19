@@ -16,8 +16,8 @@
   "        image::readImage(path, img, image::EImageColorSpace::LINEAR);\n        checkImageSize();\n        cheshireLap(cheshireRead);\n\n        const auto metadata = image::readImageMetadata(path);\n        cheshireLap(cheshireMeta);\n"
  ],
  [
-  "                img(i)[2] *= exposureCompensation;\n            }\n\n            imageAlgo::colorconvert(img, image::EImageColorSpace::LINEAR, colorspace);\n",
-  "                img(i)[2] *= exposureCompensation;\n            }\n            cheshireLap(cheshireEv);\n\n            imageAlgo::colorconvert(img, image::EImageColorSpace::LINEAR, colorspace);\n            cheshireLap(cheshireColour);\n"
+  "                img(i)[2] *= exposureCompensation;\n            }\n        }\n\n        imageAlgo::colorconvert(img, image::EImageColorSpace::LINEAR, colorspace);\n",
+  "                img(i)[2] *= exposureCompensation;\n            }\n        }\n        cheshireLap(cheshireEv);\n\n        imageAlgo::colorconvert(img, image::EImageColorSpace::LINEAR, colorspace);\n        cheshireLap(cheshireColour);\n"
  ],
  [
   "        imageAlgo::resizeImage(processScale, img, bmpr);\n        img.swap(bmpr);\n    }\n}\n",

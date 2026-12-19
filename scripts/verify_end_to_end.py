@@ -109,13 +109,15 @@ GPU_MARKERS = {
 }
 # ... and the lines printed when switched off. DepthMap and PrepareDenseScene have no such switch,
 # so they keep their markers in the fallback run. FeatureExtraction is forced onto the CPU there
-# (forceCpuExtraction=True, see CPUFALLBACK below), so its GPU SIFT lines cannot appear; since 16a
-# (after 0.4.5) CPU SIFT announces its keypoint order instead, which makes the fallback run's
-# features, and so its depth maps, repeat run to run. Sim blur announces its
+# (forceCpuExtraction=True, see CPUFALLBACK below), so its GPU SIFT lines cannot appear; 16a (after
+# 0.4.5) kept CPU SIFT's keypoints in order, which upstream does itself from AliceVision 3.4.0, so the
+# fallback run's features, and so its depth maps, repeat run to run. Sim blur announces its
 # disabled state; max-flow and visibility do not, so with CHESHIRE_GPU_MAXFLOW=0 and
 # CHESHIRE_GPU_VIS=0 set the fallback run exercises their CPU paths without being able to prove it.
 CPU_MARKERS = {
-    "FeatureExtraction": [r"CPU SIFT keypoints in (the order one thread adds them|arrival order)"],
+    # 16a's line is gone with 16a: AliceVision 3.4.0 keeps CPU SIFT's keypoints in order itself (e4149d2), so the
+    # node's check is its provenance line
+    "FeatureExtraction": [],
     "DepthMap":          GPU_MARKERS["DepthMap"],
     "PrepareDenseScene": GPU_MARKERS["PrepareDenseScene"],
     "FeatureMatching":   [r"GPU brute-force disabled by CHESHIRE_GPU_MATCHER=0",
@@ -230,7 +232,10 @@ SELF_CHECK_VERDICTS = {
     "FeatureMatching": [r"GPU matcher check: ([1-9]\d*) of \1 sampled queries identical to upstream's brute force",
                         r"AC-RANSAC bound check: \d+ of [1-9]\d* models skipped the sort and the NFA scan, 0 of them below minNFA",
                         r"epipolar residual check: \b([1-9]\d*) of \1 residuals identical to FundamentalEpipolarDistanceError::error",
-                        r"7-point four-lane SVD check: \b([1-9]\d*) of \1 fits identical to Eigen's"],
+                        # A CPU without AVX2 and FMA (lgpu-pc's FX-8120) has no four lanes to check: its own line
+                        # stands in (first gated there on the 3.4.0 rebase, 2026-12-18).
+                        r"7-point four-lane SVD check: \b([1-9]\d*) of \1 fits identical to Eigen's"
+                        r"|7-point fits one at a time through Eigen \(no AVX2 and FMA on this CPU\)"],
     # The depth-map filter's vote pass against the CPU pass, every camera, printed at exit.
     "DepthMapFilter": [r"depth map filter check: ([1-9]\d*) of \1 cameras identical to the CPU vote pass"],
     "Meshing": [
@@ -363,7 +368,6 @@ NEWCHAIN_MARKERS.update({
     "SfMExpanding": [r"cheshire: NACRANSAC runs its iterations in batches on every core",
                      r"cheshire: BA solver: Grin, Cheshire's own, for the Schur solves",
                      r"cheshire: SfM residual statistics and outlier filters on \d+ threads",  # after 0.4.0 (step 10d)
-                     r"cheshire: next-best views ranked by score, then by view id",  # after 0.4.0 (step 10i)
                      TRACKS_PARSE],
     "SfMTransform": [],
     "SfMColorizing": [r"cheshire: 8-bit images read as 8-bit RGB directly"],
@@ -518,6 +522,39 @@ def meshroom_2025(meshroom: Path) -> bool:
     """Meshroom 2025.1 and later: the AliceVision node descriptions ship in the AliceVision tree
     (aliceVision/share/meshroom), where 2023.3 compiled them into lib/meshroom/nodes."""
     return (meshroom / "aliceVision" / "share" / "meshroom").is_dir()
+
+
+def meshroom_2026(meshroom: Path) -> bool:
+    """Meshroom 2026.1 and later: templates serialized as .mgt, and Photogrammetry is the new SfM chain
+    (2025.1's Photogrammetry Experimental) with the old chain as Photogrammetry Legacy."""
+    return (meshroom / "aliceVision" / "share" / "meshroom" / "photogrammetry.mgt").is_file()
+
+
+# Meshroom 2026.1 renamed the templates the configs run, so on it each config keeps its CHAIN rather than its
+# template name: a config of the old SfM chain (StructureFromMotion + PrepareDenseScene, no "markers" or a marker
+# set of that chain) runs Photogrammetry Legacy, and the configs written for 2025.1's Photogrammetry Experimental
+# run 2026.1's Photogrammetry, which is that chain. The Fast Ransac copies follow their stock template.
+PIPELINES_2026 = {"photogrammetry": "photogrammetryLegacy",
+                  "photogrammetryFastRansac": "photogrammetryLegacyFastRansac",
+                  "photogrammetryExperimental": "photogrammetry",
+                  "photogrammetryExperimentalFastRansac": "photogrammetryFastRansac"}
+
+
+def for_meshroom(cfg: dict, meshroom: Path) -> dict:
+    """the config as it runs on this Meshroom (2026.1: its template renamed per PIPELINES_2026)"""
+    if not meshroom_2026(meshroom):
+        return cfg
+    cfg = dict(cfg)
+    cfg["pipeline"] = PIPELINES_2026.get(cfg.get("pipeline", "photogrammetry"), cfg.get("pipeline"))
+    return cfg
+
+
+def pds_views_size(meshroom: Path) -> bool:
+    """False on the Meshroom 2026.1.0 pre-release before AliceVision #2304 (merged 2026-12-18): its PrepareDenseScene
+    sizes itself from the node above (DynamicNodeSize), gets 0 chunks after SfM and is silently skipped, so the old
+    chain stops at DepthMap (alicevision/Meshroom#3336). The fix reads the view count (DynamicViewsSize)."""
+    node = meshroom / "aliceVision" / "share" / "meshroom" / "aliceVision" / "PrepareDenseScene.py"
+    return not node.is_file() or "DynamicNodeSize" not in node.read_text(encoding="utf-8", errors="replace")
 
 
 def windows_children(pid: int) -> list:
@@ -827,9 +864,19 @@ def main(argv):
     if not meshroom_2025(meshroom):
         skipped = [n for n in names if CONFIGS[n].get("meshroom2025")]
         if skipped:
-            print(f"=== skipped on Meshroom 2023.3, which has none of 2025.1's templates these run (no Fast Ransac"
+            print(f"=== skipped on Meshroom 2023.3, which has none of the 2025.1+ templates these run (no Fast Ransac"
                   f" copies - its defaults are those counts - and no Photogrammetry Experimental): {', '.join(skipped)}")
             names = [n for n in names if n not in skipped]
+    if meshroom_2026(meshroom):
+        print("=== Meshroom 2026.1: the old SfM chain's configs run Photogrammetry Legacy, the new chain's (experimental,"
+              " fastransacexp, verifyexp) its Photogrammetry")
+        if not pds_views_size(meshroom):
+            skipped = [n for n in names if for_meshroom(CONFIGS[n], meshroom)["pipeline"].startswith("photogrammetryLegacy")]
+            if skipped:
+                print("=== skipped: this Meshroom 2026.1 predates AliceVision #2304, so the old chain's PrepareDenseScene"
+                      " gets 0 chunks and is skipped (alicevision/Meshroom#3336); take the fix into"
+                      f" aliceVision/share/meshroom/aliceVision/PrepareDenseScene.py to run them: {', '.join(skipped)}")
+                names = [n for n in names if n not in skipped]
 
     # Both platforms pair the same way and take the same two arguments; only the script's name,
     # its directory here, and whether it needs a shell differ.
@@ -863,7 +910,7 @@ def main(argv):
     outroot.mkdir(parents=True, exist_ok=True)
     try:
         print()
-        results = {n: run_one(n, CONFIGS[n], meshroom, photos, outroot) for n in names}
+        results = {n: run_one(n, for_meshroom(CONFIGS[n], meshroom), meshroom, photos, outroot) for n in names}
     finally:
         unpair(pair_cmd, meshroom, win)
 

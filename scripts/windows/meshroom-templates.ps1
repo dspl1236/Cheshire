@@ -37,8 +37,15 @@ $dir = Join-Path $Meshroom 'aliceVision\share\meshroom'
 $variants = @(
     @{ Stock = 'photogrammetry'; Name = 'photogrammetryFastRansac' },
     @{ Stock = 'photogrammetryDraft'; Name = 'photogrammetryDraftFastRansac' },
-    @{ Stock = 'photogrammetryExperimental'; Name = 'photogrammetryExperimentalFastRansac' }
+    @{ Stock = 'photogrammetryExperimental'; Name = 'photogrammetryExperimentalFastRansac' },
+    @{ Stock = 'photogrammetryLegacy'; Name = 'photogrammetryLegacyFastRansac' }
 )
+# Meshroom 2026.1 serializes its templates as .mgt (a nodeDescriptions header, the same graph); earlier ones as .mg.
+# A template's copy keeps the stock file's extension; $null when the Meshroom has neither.
+function Get-TemplateExt([string]$stock) {
+    foreach ($e in @('.mgt', '.mg')) { if (Test-Path -LiteralPath (Join-Path $dir "$stock$e") -PathType Leaf) { return $e } }
+    return $null
+}
 # each value goes to the one node of its types (the SfM node is one or the other)
 $sets = @(
     @{ NodeTypes = @('FeatureMatching'); Input = 'maxIteration'; Value = 2048 },
@@ -74,13 +81,15 @@ function Get-Nodes($graph, $types) {
 
 if ($Mode -eq 'remove') {
     foreach ($v in $variants) {
-        $dst = Join-Path $dir "$($v.Name).mg"
-        if (Test-Ours $dst) { Remove-Item -LiteralPath $dst; "removed the pipeline template $($v.Name).mg" }
+        foreach ($e in @('.mg', '.mgt')) {
+            $dst = Join-Path $dir "$($v.Name)$e"
+            if (Test-Ours $dst) { Remove-Item -LiteralPath $dst; "removed the pipeline template $($v.Name)$e" }
+        }
     }
     exit 0
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $dir 'photogrammetry.mg'))) {
+if ($null -eq (Get-TemplateExt 'photogrammetry')) {
     "no aliceVision\share\meshroom\photogrammetry.mg: not Meshroom 2025.1 or later (2023.3 already runs 2048/4096), no Fast Ransac template written"
     exit 0
 }
@@ -102,18 +111,25 @@ function Add-Input([string]$text, [string]$eol, [string]$nodeType, [string]$inpu
     return $text.Insert($j + $open.Length, "$indent`"$inputName`": $value," + $eol)
 }
 
+# 2025.1 ships photogrammetryExperimental, 2026.1 photogrammetryLegacy (2025.1's new chain renamed and the old one
+# kept); either one missing is the other Meshroom, not news
+$oneOf = @('photogrammetryExperimental', 'photogrammetryLegacy')
 foreach ($v in $variants) {
-    $src = Join-Path $dir "$($v.Stock).mg"
-    $dst = Join-Path $dir "$($v.Name).mg"
-    if (-not (Test-Path -LiteralPath $src)) { "no $($v.Stock).mg in $dir`: $($v.Name).mg not written"; continue }
-    if ((Test-Path -LiteralPath $dst) -and -not (Test-Ours $dst)) { "$($v.Name).mg exists and is not Cheshire's: left alone"; continue }
+    $ext = Get-TemplateExt $v.Stock
+    if ($null -eq $ext) {
+        if ($oneOf -notcontains $v.Stock) { "no $($v.Stock).mg in $dir`: $($v.Name).mg not written" }
+        continue
+    }
+    $src = Join-Path $dir "$($v.Stock)$ext"
+    $dst = Join-Path $dir "$($v.Name)$ext"
+    if ((Test-Path -LiteralPath $dst) -and -not (Test-Ours $dst)) { "$($v.Name)$ext exists and is not Cheshire's: left alone"; continue }
     $text = [System.IO.File]::ReadAllText($src)
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     # ConvertFrom-Json returns nothing for an empty or blank file where Python's json.loads raises
     $stock = $null
     $parsed = -not [string]::IsNullOrWhiteSpace($text)
     if ($parsed) { try { $stock = $text | ConvertFrom-Json } catch { $parsed = $false } }
-    if (-not $parsed) { "$($v.Stock).mg does not parse as JSON: $($v.Name).mg not written"; continue }
+    if (-not $parsed) { "$($v.Stock)$ext does not parse as JSON: $($v.Name)$ext not written"; continue }
     $new = $text
     $why = $null  # 'shape': not the graph this expects; otherwise the node type whose text is not laid out as expected
     $types = @{}  # the node type each value went to
@@ -131,8 +147,8 @@ foreach ($v in $variants) {
         $new = Add-Input $new $eol $types[$s.Input] $s.Input $s.Value
         if ($null -eq $new) { $why = $types[$s.Input]; break }
     }
-    if ($why -eq 'shape') { "$($v.Stock).mg is not the graph this expects (one FeatureMatching, one StructureFromMotion or SfMExpanding, neither value set): $($v.Name).mg not written"; continue }
-    if ($why) { "$($v.Stock).mg: its $why node is not laid out as this expects (its `"nodeType`" line, then `"inputs`": { ending a line): $($v.Name).mg not written"; continue }
+    if ($why -eq 'shape') { "$($v.Stock)$ext is not the graph this expects (one FeatureMatching, one StructureFromMotion or SfMExpanding, neither value set): $($v.Name)$ext not written"; continue }
+    if ($why) { "$($v.Stock)${ext}: its $why node is not laid out as this expects (its `"nodeType`" line, then `"inputs`": { ending a line): $($v.Name)$ext not written"; continue }
     # the result must parse, carry both values, and be the stock graph otherwise; anything that throws here
     # (an inputs object the insertion broke) is the same verdict, not the end of the script
     $same = $false
@@ -149,9 +165,9 @@ foreach ($v in $variants) {
         $same = $ok -and (($g | ConvertTo-Json -Depth 64 -Compress) -ceq ($stock | ConvertTo-Json -Depth 64 -Compress))
     } catch { $same = $false }
     if (-not $same) {
-        "$($v.Name).mg: the edit did not come out as the stock graph plus the two values: not written"; continue
+        "$($v.Name)${ext}: the edit did not come out as the stock graph plus the two values: not written"; continue
     }
     [System.IO.File]::WriteAllText($dst, $new, $utf8)
-    "installed the pipeline template `"$((Get-Culture).TextInfo.ToTitleCase(($v.Name -creplace '([A-Z])', ' $1')))`" ($($v.Name).mg): $($v.Stock).mg with $($types['maxIteration']) maxIteration 2048 and $($types['localizerEstimatorMaxIterations']) localizerEstimatorMaxIterations 4096, Meshroom 2023.3's RANSAC counts"
+    "installed the pipeline template `"$((Get-Culture).TextInfo.ToTitleCase(($v.Name -creplace '([A-Z])', ' $1')))`" ($($v.Name)$ext): $($v.Stock)$ext with $($types['maxIteration']) maxIteration 2048 and $($types['localizerEstimatorMaxIterations']) localizerEstimatorMaxIterations 4096, Meshroom 2023.3's RANSAC counts"
 }
 exit 0

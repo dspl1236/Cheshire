@@ -86,6 +86,18 @@ gates ran through it on every card and package). What to know:
   as before. On 41 photos the Experimental graph's nodes took 357 s, against 743 s with those eight on
   Meshroom's own binaries (docs/04).
 
+**Meshroom 2026.1** pairs the same way after v0.4.7, once Cheshire moved to AliceVision 3.4.0 (the version
+2026.1 ships; docs/06, "AliceVision 3.4.0"). What is different:
+- **Its Photogrammetry is the new SfM pipeline** (2025.1's Experimental), and the old graph is **Photogrammetry
+  Legacy**. All seventeen nodes pair. The Fast Ransac templates are **Photogrammetry Fast Ransac**, **Photogrammetry
+  Draft Fast Ransac** and **Photogrammetry Legacy Fast Ransac**, written as `.mgt` like 2026.1's own.
+- **The SfM between nodes is a `.usda` file**, so the packages carry USD: on Linux the libraries and `lib/usd`, on
+  Windows `bin/usd` with its `plugInfo.json` files (docs/06, "USD").
+- **On Linux its AliceVision libraries are in `aliceVision/lib64`**, which the pairing's compatibility check reads.
+- **Photogrammetry Legacy skips PrepareDenseScene** in the first 2026.1.0 pre-release (2026-12-14, `5934348`), stock or
+  paired (alicevision/Meshroom#3336). The fix is in AliceVision 3.4.0's node description, and Meshroom re-published
+  2026.1.0 with it on 2026-12-18 (`1aabbbb`): download that one.
+
 The launcher decides per run. When the package matches the card - a CUDA package and an NVIDIA card
 that answers `nvidia-smi`, or an AMD package and no such card - it runs the build from the package,
 with the package's DLLs and `share/` in front so nothing of Meshroom's older AliceVision leaks in;

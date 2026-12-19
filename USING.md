@@ -58,7 +58,7 @@ cheshire-alicevision-windows-x64\
     cheshire-detect.exe           the card probe, on its own
     meshroom-pair.cmd             pair it with Meshroom
     meshroom-pair-check.ps1       used by the pairing: can this package stand in for your Meshroom's nodes?
-    meshroom-templates.ps1        used by the pairing: the Fast Ransac templates on Meshroom 2025.1 (below)
+    meshroom-templates.ps1        used by the pairing: the Fast Ransac templates on Meshroom 2025.1 and 2026.1 (below)
     meshroom-pair-launcher.exe    installed by the pairing; not run directly
     common\  fam\  gpu\           the payloads - nothing to do in here
 ```
@@ -120,6 +120,16 @@ Fast Ransac** and, from v0.4.0, **Photogrammetry Experimental Fast Ransac**, Mes
 on 107 photos and from 30 minutes to 7.4 on 884, with the same views placed. `--unpair` removes them.
 On Meshroom 2023.3 there is nothing to add: its defaults are those counts.
 
+**Meshroom 2026.1 (after v0.4.7).** 2026.1 makes the new SfM pipeline the default: its **Photogrammetry**
+template is 2025.1's Photogrammetry Experimental, and the old StructureFromMotion graph is **Photogrammetry
+Legacy**. Cheshire is built on AliceVision 3.4.0, the version 2026.1 ships, so all seventeen nodes pair as on
+2025.1. The Fast Ransac templates follow the new names: **Photogrammetry Fast Ransac** (the new pipeline),
+**Photogrammetry Draft Fast Ransac** and **Photogrammetry Legacy Fast Ransac**. 2026.1 saves its templates as
+`.mgt` files, and the copies keep that. Photogrammetry Legacy in the first 2026.1.0 pre-release (2026-12-14) never
+runs PrepareDenseScene, with or without Cheshire (alicevision/Meshroom#3336). Meshroom re-published 2026.1.0 on
+2026-12-18 with AliceVision 3.4.0, which fixes it: if your download's name has `2026.12.14-5934348` in it, download
+2026.1.0 again (the new one has `2026.12.18-1aabbbb`).
+
 **Driver:** an RX 7000/9000 card needs **Adrenalin 26.2.2 or newer**, because that half of the
 package carries the HIP 7.2 runtime and older drivers refuse it. RX 5000/6000 cards use the runtime
 your driver already ships and have no such floor.
@@ -136,7 +146,7 @@ ls -l /dev/kfd                    # should exist
 ```
 
 `scripts/linux/meshroom-pair.sh` does the same pairing as the Windows script, with the same
-compatibility check and, on Meshroom 2025.1, the same Fast Ransac templates (it needs `python3` for
+compatibility check and, on Meshroom 2025.1 and 2026.1, the same Fast Ransac templates (it needs `python3` for
 those). `meshroom-pair.sh <Meshroom dir> <bundle dir> --check` only reports which nodes would pair,
 and changes nothing.
 
@@ -210,14 +220,14 @@ these are *on* unless set to `0`:
 | `CHESHIRE_GPU_VIS_BUCKETS=0` | the visibility votes through the ordered loop (one vertex range per thread) instead of vertex buckets spread over all threads; same result, slower at scale |
 | `CHESHIRE_SFM_PENDING_BA=0` | upstream's incremental SfM loop exit: a resection pass that ends because no candidate view reaches the score threshold leaves the views resected since the last bundle adjustment without one, and without a node in the local-BA graph; a later edge to one of them is the `[fatal] invalid map<K, T> key` of Meshroom #2344 (three of three runs on an 884-photo set, v0.3.3 finishes the pass with that bundle adjustment and the graph never throws) |
 | `CHESHIRE_BA_JACOBIANS=stride` / `=autodiff` | bundle adjustment's Jacobians through upstream's autodiff functor in one 32-wide pass (bit-identical to upstream, 1.9x on that phase) or upstream's own 4-wide passes; the default since 2026-09-23 is `analytic` (below) |
-| `CHESHIRE_SFM_TASK_SEED=0` | incremental SfM draws its RANSAC samples from upstream's one generator shared across threads again, so the result follows thread scheduling; the default gives every view's resection and every track's triangulation its own generator from (seed, view or track, pass), which is what makes `CHESHIRE_SFM_DETERMINISTIC=1` possible (docs/04, 0.3.4). From 0.4.0 the same in SfMExpanding's triangulation (the new pipeline), which with it repeats itself byte for byte at any thread count |
+| `CHESHIRE_SFM_TASK_SEED=0` | incremental SfM draws its RANSAC samples from upstream's one generator shared across threads again, so the result follows thread scheduling; the default gives every view's resection and every track's triangulation its own generator from (seed, view or track, pass), which is what makes `CHESHIRE_SFM_DETERMINISTIC=1` possible (docs/04, 0.3.4). From 0.4.0 the same in SfMExpanding's triangulation (the new pipeline), which with it repeats itself byte for byte at any thread count. On AliceVision 3.4.0 upstream seeds every track's triangulation itself (in both engines), so the switch now covers only the legacy engine's resection |
 | `CHESHIRE_DEPTHMAP_ORDER=0` | DepthMap: process the cameras in index order; the default orders them as a nearest-neighbour tour over their centres so a chunk's views share their neighbours and the once-per-batch loader has something to reuse (docs/04, 0.3.4 "the depth-map node was decoding") |
 | `CHESHIRE_DEPTHMAP_BLOCK=12` | Meshroom 2023.3 only, read by the paired DepthMap node override: views per chunk (default 48; 0 or 12 for Meshroom's own). Each chunk is a process with a cold cache and its own SfM load (docs/04, 0.3.4 item 7) |
 | `CHESHIRE_PDS_EXR_COMPRESSION=zips` | PrepareDenseScene's EXR compression as `method[:level]`; the default is now `zip:1` (16 scanlines per block at zlib level 1: same pixels, 1.4 % larger than level 4, 30 % less write CPU, and cheaper to read in every later node) where upstream writes `zips` at level 4; `none`, `rle`, `piz` and the lossy `dwaa`/`dwab`/`b44`/`pxr24` are accepted for experiments |
 | `CHESHIRE_READ_DIRECT=0` | read 8-bit RGB JPEG and PNG files as float RGB/RGBA through OpenImageIO's whole-image passes (float read, colour conversion, alpha channel, copy); the default fills the same per-row scratch lines from the 8-bit pixels and applies the same colour processor, byte-identical and about 3x faster, which takes PrepareDenseScene's read from 139 to 67 thread-seconds on the engine bay (docs/04 6n). From 0.3.8 it also covers an 8-bit RGB file read as 8-bit RGB where no colour is converted (the SfM's colours, one read per view): the decoder's bytes without the round trip through float, used only when OpenImageIO's uint8 to float to uint8 gives every value back, which it checks once (docs/04, 0.3.8) |
 | `CHESHIRE_READ_DIRECT_CHECK=1` | with the direct read: read every such image both ways, keep upstream's result and print "direct 8-bit read check: N of N images identical" at exit |
 | `CHESHIRE_FEAT_READ=0` | (0.3.8) read `.feat` files through upstream's `istream_iterator` again; the default reads each file in one go and parses it with `std::from_chars`, the same floats to the bit (compared over the False Door's 20 million features under MSVC and GCC). On Windows the stream serialises on its locale, so it is the bigger gain there: 42.5 s to 0.8 s for the False Door's features on 12 threads (docs/04, 0.3.8) |
-| `CHESHIRE_ACR_BOUND=0` | (0.3.8) AC-RANSAC sorts every model's residuals and scans them for the NFA again; the default first bounds the NFA a model could reach, from a histogram of its unsorted residuals, and skips the sort and the scan when it cannot beat the best model so far. The same matches to the byte; geometric filtering 36.8 s to 18.8 s on 41 views at Meshroom 2025.1's 50,000 iterations ([docs/15](docs/15-acransac-cpu.md)). From 0.4.0 also NACRANSAC, the new SfM pipeline's variant, in RelativePoseEstimating and SfMExpanding's resection |
+| `CHESHIRE_ACR_BOUND=0` | (0.3.8) AC-RANSAC bounds the NFA a model could reach with AliceVision 3.4.0's own bound (`bestNFALowerBound`) instead of Cheshire's; both skip the sort and the NFA scan of a model that cannot beat the best so far, so the same matches to the byte. Cheshire's (a quarter-binade histogram of the unsorted residuals, scored at each bucket's ends) takes one pass of bit shifts per model; before 3.4.0, when upstream sorted every model, it took geometric filtering from 36.8 s to 18.8 s on 41 views at Meshroom 2025.1's 50,000 iterations ([docs/15](docs/15-acransac-cpu.md)). With `CHESHIRE_ACR_PAIRSORT=1` as well, AC-RANSAC is upstream's own. From 0.4.0 also NACRANSAC, the new SfM pipeline's variant, in RelativePoseEstimating and SfMExpanding's resection |
 | `CHESHIRE_ACR_BOUND_CHECK=1` | with it: sort and scan every skipped model as well, and print "AC-RANSAC bound check: N of M models skipped the sort and the NFA scan, 0 of them below minNFA in bestNFA" after geometric filtering |
 | `CHESHIRE_ACR_BATCH=0` | (0.4.0) SfMExpanding's resection runs NACRANSAC's iterations one after another; the default, when its caller runs on one thread (most rounds resect one view), draws the samples in order and fits and scores them in batches on every core, taking the results in order, so the answer is the loop's: SfMExpanding 55.6 s to 28.3 s on 41 views (docs/04, 9b) |
 | `CHESHIRE_ACR_BATCH_CHECK=1` | with it: run the loop as well for every batched call, and print "NACRANSAC batch check: N of N calls returned the loop's model, inliers, error and NFA, and left the generator where the loop leaves it" |
@@ -238,7 +248,7 @@ these are *on* unless set to `0`:
 | `CHESHIRE_DEPTHMAP_TCAMS_LISTS=0` / `CHESHIRE_DEPTHMAP_DEPTHLIST_LISTS=0` | (0.4.1) DepthMap's T cameras / its tiles' depth lists by walking every landmark, as upstream; the defaults walk each camera's own landmarks, listed once: the same cameras and depths. `CHESHIRE_DEPTHMAP_TCAMS_CHECK=1` and `CHESHIRE_DEPTHMAP_DEPTHLIST_CHECK=1` compare (10e, 10h) |
 | `CHESHIRE_IMAGES_FOLDER_INDEX=0` | (0.4.1) each view's image found by listing the images folder again, as upstream; the default lists it once (10f) |
 | `CHESHIRE_IMAGES_CACHE_CLOCK=1` | (0.4.1) the image cache evicts the slot with the oldest `clock()` stamp, as upstream, whose millisecond ties made texturing read many images twice; the default evicts by load order (10g) |
-| `CHESHIRE_SFM_VIEW_TIEBREAK=0` | (0.4.1) SfMExpanding ranks its next views by score alone, as upstream, so tied scores go in the threads' order and a large set does not repeat itself; the default breaks ties by view id (10i) |
+| `CHESHIRE_SFM_VIEW_TIEBREAK=0` | (0.4.1 to the AliceVision 3.4.0 rebase) SfMExpanding ranked its next views by score alone; AliceVision 3.4.0 breaks the ties by view id itself, as step 10i did, so the switch is gone |
 | `CHESHIRE_DEPTHMAP_TILE_OVERLAP=0` | (0.4.1) the host waits for the device after every depth map tile, as upstream did on HIP (10j) |
 | `CHESHIRE_DEPTHMAP_BATCH_OVERLAP=0` | (0.4.1) a depth map batch's maps written, and the next batch's images decoded, with the device idle, as upstream; the default does both while the device works (10k) |
 | `CHESHIRE_IMAGES_METADATA_PARALLEL=0` / `CHESHIRE_DEPTHMAP_TILES_PARALLEL=0` | (0.4.1) the images' headers / the depth map tiles' T cameras one at a time, as upstream; the defaults use every core, with the same values (10k) |
@@ -292,7 +302,7 @@ these are *on* unless set to `0`:
 | `CHESHIRE_BA_DIRECT=0` | the own solver reads each problem from the Ceres Problem that AliceVision builds, as 0.3.7's first steps did. The default builds it from the scene directly |
 | `CHESHIRE_OMP_BLOCKTIME=<ms>` (tuning, default 0; Windows) | how long incrementalSfM's OpenMP threads keep spinning after a parallel region before they sleep. LLVM's runtime defaults to 200 ms, and beside the single-threaded passes that cost about 5 % of the False Door's SfM. A `KMP_BLOCKTIME` of your own is left alone |
 | `CHESHIRE_BA_PERSIST=0` | bundle adjustment builds its Ceres problem from scratch every solve, as upstream does; the default keeps one Problem across solves while every landmark is active (up to 100 poses) and rebuilds under the local strategy, where the moving frontier made persistence a wash (0.3.4; sets with rigs, survey points, constraints, rotation priors, temporal smoothness or depth observations use the rebuild anyway) |
-| `CHESHIRE_SIFT_SORT=0` | keep GPU SIFT keypoints in the order the card finished them (v0.3.2 sorts them by position, scale and orientation, so `.feat` files and the matches are a function of the images alone; SfM itself still varies run to run within upstream's own band - same poses and landmark count, parameters differing in the fourth digit). From v0.4.6 it also gives CPU SIFT back upstream's threaded order, in which the features change from run to run; the default appends each keypoint's descriptors in loop order, upstream's single-threaded output |
+| `CHESHIRE_SIFT_SORT=0` | keep GPU SIFT keypoints in the order the card finished them (v0.3.2 sorts them by position, scale and orientation, so `.feat` files and the matches are a function of the images alone; SfM itself still varies run to run within upstream's own band - same poses and landmark count, parameters differing in the fourth digit). From v0.4.6 it also gave CPU SIFT back upstream's threaded order; AliceVision 3.4.0 appends each keypoint's descriptors in loop order itself, as step 16a did, so on the CPU it no longer applies |
 | `CHESHIRE_FLANN_SEED=0` | Windows: the CPU matcher (`ANN_L2`, used when the GPU matcher is off) builds vcpkg FLANN's own kd-tree index, which ignores AliceVision's `random_seed` and gives different matches every run. The default (from v0.4.6) builds a seeded copy of the index, as AliceVision's FLANN does on Linux, where the setting changes nothing |
 
 The memory bridge has more knobs than the two above, and one of them has mattered on a real box

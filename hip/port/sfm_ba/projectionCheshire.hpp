@@ -3,7 +3,8 @@
 //
 // Bundle adjustment: the projection residual's Jacobians without the autodiff passes.
 //
-// Upstream's ProjectionSimpleErrorFunctor (projection.hpp) is a DynamicAutoDiffCostFunction whose
+// Upstream's ProjectionErrorFunctor<false> (projection.hpp; ProjectionSimpleErrorFunctor before AliceVision
+// c828202 merged the single-camera and rig functors into one template) is a DynamicAutoDiffCostFunction whose
 // functor moves the point into the camera frame with Jets and hands it to CostIntrinsicsProject
 // through DynamicCostFunctionToFunctorTmp. CostIntrinsicsProject is already analytic - the
 // projection and its derivatives with respect to the intrinsics, the distortion and the camera-frame
@@ -630,14 +631,14 @@ inline ceres::CostFunction* makeProjectionCost(BaJacobians mode, bool rig, const
     switch (mode)
     {
         case BaJacobians::Stride:
-            return rig ? createAutodiffStrided<ProjectionErrorFunctor, 32>(true, intrinsic, observation)
-                       : createAutodiffStrided<ProjectionSimpleErrorFunctor, 32>(false, intrinsic, observation);
+            return rig ? createAutodiffStrided<ProjectionErrorFunctor<true>, 32>(true, intrinsic, observation)
+                       : createAutodiffStrided<ProjectionErrorFunctor<false>, 32>(false, intrinsic, observation);
         case BaJacobians::Analytic:
             return rig ? static_cast<ceres::CostFunction*>(new CostProjectionRigAnalytic(observation, intrinsic))
                        : static_cast<ceres::CostFunction*>(new CostProjectionSimpleAnalytic(observation, intrinsic));
         default:
-            return rig ? ProjectionErrorFunctor::createCostFunction(intrinsic, observation)
-                       : ProjectionSimpleErrorFunctor::createCostFunction(intrinsic, observation);
+            return rig ? ProjectionErrorFunctor<true>::createCostFunction(intrinsic, observation)
+                       : ProjectionErrorFunctor<false>::createCostFunction(intrinsic, observation);
     }
 }
 

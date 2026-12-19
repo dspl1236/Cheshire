@@ -106,8 +106,11 @@ if ($src.Count -lt 2) {
     Skip "FeatureMatching (GPU matcher)" "no photos under $Photos"
 } else {
     $src | ForEach-Object { Copy-Item $_.FullName "$w\photos\" -Force }
-    & (Join-Path $exeDir "aliceVision_cameraInit.exe") --imageFolder "$w\photos" `
-        --sensorDatabase (Join-Path $Package "share\aliceVision\cameraSensors.db") `
+    # AliceVision 3.4.0 no longer installs cameraSensors.db (b4f4d28): without one the views take the default field of view
+    $sensorDb = Join-Path $Package "share\aliceVision\cameraSensors.db"
+    $sensorArgs = @()
+    if (Test-Path $sensorDb) { $sensorArgs = @("--sensorDatabase", $sensorDb) }
+    & (Join-Path $exeDir "aliceVision_cameraInit.exe") --imageFolder "$w\photos" @sensorArgs `
         --defaultFieldOfView 45 --allowSingleView 1 --output "$w\cameraInit.sfm" --verboseLevel error *> "$w\cameraInit.log"
     if ($LASTEXITCODE -ne 0) {
         Skip "FeatureExtraction (GPU SIFT)" "cameraInit failed"

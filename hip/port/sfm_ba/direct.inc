@@ -297,8 +297,11 @@ bool BundleAdjustmentCeres::cheshireDirectAdjust(sfmData::SfMData& sfmData, ERef
     addExtrinsicsToProblem(sfmData, refineOptions, small);
     addIntrinsicsToProblem(sfmData, refineOptions, small);
 
-    // the landmarks and the observations, as addLandmarksToProblem adds them
-    cheshire::own::DirectSource src(small, _ceresOptions.lossFunction.get());
+    // the landmarks and the observations, as addLandmarksToProblem adds them, with getLossFunction()'s loss: a
+    // HuberLoss of the options' parameter (AliceVision 3.4.0 makes one per problem; a weighted row's ScaledLoss is
+    // rowLossScale on top of it, ScaledLoss::Evaluate's arithmetic). It lives for this solve, which ends here.
+    const ceres::HuberLoss cheshireDirectLoss(_ceresOptions.lossParameter);
+    cheshire::own::DirectSource src(small, &cheshireDirectLoss);
     struct ViewBlocks
     {
         double* pose = nullptr;

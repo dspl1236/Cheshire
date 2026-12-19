@@ -5,7 +5,8 @@
 
 Windows only: it runs scripts/windows/meshroom-templates.ps1 under Windows PowerShell and the generator inside
 scripts/linux/meshroom-pair.sh (the python between <<'PY' and PY) under WSL's python3, each on its own scratch copy
-of the Meshroom's stock templates (photogrammetry, photogrammetryDraft, photogrammetryExperimental where present);
+of the Meshroom's stock templates (photogrammetry, photogrammetryDraft, photogrammetryExperimental, photogrammetryLegacy
+where present, .mg or from 2026.1 on .mgt);
 the Meshroom itself is only read.
 
 1. Stock: every template written is the stock file plus exactly two lines - "maxIteration": 2048 in the one
@@ -23,9 +24,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PS1 = HERE / "windows" / "meshroom-templates.ps1"
 SH = HERE / "linux" / "meshroom-pair.sh"
-STOCK = ["photogrammetry.mg", "photogrammetryDraft.mg", "photogrammetryExperimental.mg"]
-OURS = {"photogrammetry.mg": "photogrammetryFastRansac.mg", "photogrammetryDraft.mg": "photogrammetryDraftFastRansac.mg",
-        "photogrammetryExperimental.mg": "photogrammetryExperimentalFastRansac.mg"}
+# the templates' extension: .mgt from Meshroom 2026.1 on (a nodeDescriptions header, the same graph), .mg before;
+# set from the Meshroom under test in main(), read by everything below at call time
+EXT = ".mg"
+BASES = ["photogrammetry", "photogrammetryDraft", "photogrammetryExperimental", "photogrammetryLegacy"]
+STOCK, OURS = [], {}
+
+
+def set_ext(src: Path):
+    global EXT
+    EXT = ".mgt" if (src / "photogrammetry.mgt").exists() else ".mg"
+    STOCK[:] = [b + EXT for b in BASES]
+    OURS.clear()
+    OURS.update({b + EXT: b + "FastRansac" + EXT for b in BASES})
 LINES = ('"maxIteration": 2048,', '"localizerEstimatorMaxIterations": 4096,')
 
 
@@ -47,7 +58,7 @@ def run(side, mr: Path, mode, py: Path, distro):
 
 def state(d: Path):
     return {f.name: (hashlib.sha256(f.read_bytes()).hexdigest()[:16] if f.is_file() else "<dir>")
-            for f in sorted(d.glob("*FastRansac.mg"))}
+            for f in sorted(d.glob(f"*FastRansac{EXT}"))}
 
 
 def two_lines_only(stock: bytes, ours: bytes) -> str:
@@ -74,13 +85,13 @@ def fresh(root: Path, name: str, src: Path) -> Path:
 
 # ---- crafted inputs: (setup on the scratch share dir, modes, the outcome expected for photogrammetry.mg) ----
 def put(data):
-    return lambda d: (d / "photogrammetry.mg").write_bytes(data.encode() if isinstance(data, str) else data)
+    return lambda d: (d / f"photogrammetry{EXT}").write_bytes(data.encode() if isinstance(data, str) else data)
 
 
 def edit_json(fn):
     def setup(d):
-        g = json.loads((d / "photogrammetry.mg").read_bytes())
-        (d / "photogrammetry.mg").write_bytes(json.dumps(fn(g) or g, indent=4).replace("\n", "\r\n").encode())
+        g = json.loads((d / f"photogrammetry{EXT}").read_bytes())
+        (d / f"photogrammetry{EXT}").write_bytes(json.dumps(fn(g) or g, indent=4).replace("\n", "\r\n").encode())
     return setup
 
 
@@ -97,28 +108,28 @@ def set_fm(key, value):
 
 
 def fm_inputs_empty_multiline(d):
-    g = json.loads((d / "photogrammetry.mg").read_bytes())
+    g = json.loads((d / f"photogrammetry{EXT}").read_bytes())
     node(g, sfm_type(g))["inputs"] = {}
     s = json.dumps(g, indent=4).replace('"inputs": {}', '"inputs": {\n' + " " * 12 + "}")
-    (d / "photogrammetry.mg").write_bytes(s.replace("\n", "\r\n").encode())
+    (d / f"photogrammetry{EXT}").write_bytes(s.replace("\n", "\r\n").encode())
 
 
 def user_file(name, data):
-    return lambda d: (d / name).write_bytes(data)
+    return lambda d: (d / (name + EXT)).write_bytes(data)
 
 
 def our_values_text(stock_dir: Path) -> bytes:
-    return (stock_dir / "photogrammetry.mg").read_bytes().replace(b'"inputs": {', b'"inputs": {"maxIteration": 20480, ', 1)
+    return (stock_dir / f"photogrammetry{EXT}").read_bytes().replace(b'"inputs": {', b'"inputs": {"maxIteration": 20480, ', 1)
 
 
 CASES = {
-    "user file with 20480/40960": (user_file("photogrammetryFastRansac.mg", b'{"maxIteration": 20480, "localizerEstimatorMaxIterations": 40960}'),
+    "user file with 20480/40960": (user_file("photogrammetryFastRansac", b'{"maxIteration": 20480, "localizerEstimatorMaxIterations": 40960}'),
                                     ["install", "remove"], "left alone"),
-    "user file in Latin-1": (user_file("photogrammetryFastRansac.mg", '{"label": "Photogrammétrie"}'.encode("latin-1")),
+    "user file in Latin-1": (user_file("photogrammetryFastRansac", '{"label": "Photogrammétrie"}'.encode("latin-1")),
                              ["install", "remove"], "left alone"),
-    "user file in UTF-16 with our values": (user_file("photogrammetryFastRansac.mg", b"\xff\xfe" + '{"maxIteration": 2048, "localizerEstimatorMaxIterations": 4096}'.encode("utf-16-le")),
+    "user file in UTF-16 with our values": (user_file("photogrammetryFastRansac", b"\xff\xfe" + '{"maxIteration": 2048, "localizerEstimatorMaxIterations": 4096}'.encode("utf-16-le")),
                                             ["install", "remove"], "left alone"),
-    "a directory at our name": (lambda d: (d / "photogrammetryFastRansac.mg").mkdir(), ["install", "remove"], "left alone"),
+    "a directory at our name": (lambda d: (d / f"photogrammetryFastRansac{EXT}").mkdir(), ["install", "remove"], "left alone"),
     "SfM inputs empty over two lines": (fm_inputs_empty_multiline, ["install"], "did not come out"),
     "nodeType without the space": (put(None), ["install"], "laid out"),  # filled in below from the stock text
     "inputs null": (set_fm("inputs", None), ["install"], "laid out"),
@@ -141,9 +152,9 @@ CASES = {
     "graph a list": (put('{"graph": []}'), ["install"], "not the graph"),
     "empty file": (put(b""), ["install"], "does not parse"),
     "blank file": (put(b"  \r\n \t"), ["install"], "does not parse"),
-    "truncated": (lambda d: (d / "photogrammetry.mg").write_bytes((d / "photogrammetry.mg").read_bytes()[:-20]), ["install"], "does not parse"),
+    "truncated": (lambda d: (d / f"photogrammetry{EXT}").write_bytes((d / f"photogrammetry{EXT}").read_bytes()[:-20]), ["install"], "does not parse"),
     "deep nesting": (put(b"[" * 100000 + b"]" * 100000), ["install"], "does not parse"),
-    "a BOM": (lambda d: (d / "photogrammetry.mg").write_bytes(b"\xef\xbb\xbf" + (d / "photogrammetry.mg").read_bytes()), ["install"], "installed"),
+    "a BOM": (lambda d: (d / f"photogrammetry{EXT}").write_bytes(b"\xef\xbb\xbf" + (d / f"photogrammetry{EXT}").read_bytes()), ["install"], "installed"),
 }
 OUTCOME = {"installed": "installed the pipeline template", "left alone": "exists and is not Cheshire's: left alone",
            "did not come out": "the edit did not come out", "laid out": "is not laid out as this expects",
@@ -159,7 +170,8 @@ def main(argv):
         print(__doc__)
         return 2
     src = Path(args[0]) / "aliceVision" / "share" / "meshroom"
-    if not (src / "photogrammetry.mg").exists():
+    set_ext(src)
+    if not (src / f"photogrammetry{EXT}").exists():
         sys.exit(f"{src}\\photogrammetry.mg not found: not a Meshroom 2025.1 or later")
     root = Path(tempfile.mkdtemp(prefix="fastransac-check-"))
     m = re.search(r"<<'PY'\n(.*?)\nPY\n", SH.read_bytes().decode("utf-8"), re.S)
@@ -197,7 +209,7 @@ def main(argv):
         bad.append(f"stock: Windows and Linux wrote different files: {states}")
 
     # 2. crafted inputs
-    stock_text = (src / "photogrammetry.mg").read_bytes()
+    stock_text = (src / f"photogrammetry{EXT}").read_bytes()
     print("== crafted inputs")
     for k, (case, (setup, modes, expect)) in enumerate(CASES.items()):
         if case == "nodeType without the space":
@@ -214,7 +226,7 @@ def main(argv):
             res[side] = steps
         same = res["windows"] == res["linux"]
         _, rc, out, _ = res["windows"][0]
-        lines = [l for l in out if "photogrammetryFastRansac.mg" in l or "photogrammetry.mg" in l]
+        lines = [l for l in out if f"photogrammetryFastRansac{EXT}" in l or f"photogrammetry{EXT}" in l]
         got = lines[0] if lines else "(no line for photogrammetry.mg)"
         ok = same and rc == 0 and OUTCOME[expect] in got and all(s[1] == 0 for s in res["windows"])
         # the other stock templates are still written in every case that does not touch them

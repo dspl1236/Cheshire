@@ -8,13 +8,12 @@
 // filterMatchesByMin2DMotion on the pair, then GeometricFilter.hpp's robustModelEstimationOne, which is the body of
 // robustModelEstimation's loop. The searching thread joins the filter when its searches are done.
 //
-// Exact where upstream is deterministic. A pair's search does not depend on the other pairs. Its filter reads the
-// caller's generator only to copy it - the pinhole AC-RANSAC filters (7-point, and 10-point with distortion) take it by
-// value - as upstream's loop does after a search that never touched it: the GPU matcher's Build ignores the generator,
-// the kd-tree's does not, so this runs only when every view of the chunk takes the GPU matcher
-// (matching::cheshireGpuSearches, next to createRegionsMatcher). The spherical and LO-RANSAC filters share the
-// generator by reference across upstream's threads already, so their pairs vary run to run either way. The maps come
-// out with the same keys and values as upstream's, so the logs and the saved matches are the same bytes.
+// Exact. A pair's search does not depend on the other pairs. Its filter draws from a generator of its own, seeded as
+// AliceVision 3.4.0's robustModelEstimation seeds it (8fde1bc): createSeededGenerator(baseSeed, the pair's two view ids),
+// baseSeed one draw from the caller's generator. Upstream makes that draw after the search, which here never touches
+// the generator: the GPU matcher's Build ignores it, the kd-tree's does not, so this runs only when every view of the
+// chunk takes the GPU matcher (matching::cheshireGpuSearches, next to createRegionsMatcher), and the draw can come first.
+// The maps come out with the same keys and values as upstream's, so the logs and the saved matches are the same bytes.
 // CHESHIRE_FM_OVERLAP=0: one after the other, as upstream.
 #pragma once
 
@@ -24,6 +23,7 @@
 #include <aliceVision/matching/matchesFiltering.hpp>
 #include <aliceVision/matching/matcherType.hpp>
 #include <aliceVision/matchingImageCollection/GeometricFilter.hpp>
+#include <aliceVision/numeric/randomGenerator.hpp>
 #include <aliceVision/system/Logger.hpp>
 #include <aliceVision/system/ProgressDisplay.hpp>
 #include <aliceVision/types.hpp>
@@ -117,6 +117,9 @@ void cheshireSearchAndFilter(matching::PairwiseMatches& out_putatives,
     if (!slots.empty())
         groupEnds.push_back(slots.size());
 
+    // upstream's robustModelEstimation draws this when it starts, after the search, which leaves the generator alone here
+    const std::mt19937::result_type baseSeed = randomNumberGenerator();
+
     std::mutex mutex;
     std::condition_variable published;
     std::size_t ready = 0;  // slots [0, ready) searched, under mutex
@@ -194,8 +197,9 @@ void cheshireSearchAndFilter(matching::PairwiseMatches& out_putatives,
             one.emplace(slot.pair, std::move(slot.putatives));
             matching::filterMatchesByMin2DMotion(one, regionsPerView, minRequired2DMotion);
             slot.putatives = std::move(one.begin()->second);
+            std::mt19937 pairRandomNumberGenerator = createSeededGenerator(baseSeed, slot.pair.first, slot.pair.second);  // as upstream's loop
             slot.kept = robustModelEstimationOne(
-              slot.inliers, sfmData, regionsPerView, functor, slot.pair, slot.putatives, randomNumberGenerator, guidedMatching, distanceRatio);
+              slot.inliers, sfmData, regionsPerView, functor, slot.pair, slot.putatives, pairRandomNumberGenerator, guidedMatching, distanceRatio);
         }
     }
 

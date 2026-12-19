@@ -73,7 +73,15 @@ fast_ransac_templates() {  # install|remove
 import json, os, re, sys
 d, mode = sys.argv[1], sys.argv[2]
 variants = [("photogrammetry", "photogrammetryFastRansac"), ("photogrammetryDraft", "photogrammetryDraftFastRansac"),
-            ("photogrammetryExperimental", "photogrammetryExperimentalFastRansac")]
+            ("photogrammetryExperimental", "photogrammetryExperimentalFastRansac"),
+            ("photogrammetryLegacy", "photogrammetryLegacyFastRansac")]
+# Meshroom 2026.1 serializes its templates as .mgt (a nodeDescriptions header, the same graph); earlier ones as .mg.
+# A template's copy keeps the stock file's extension.
+def ext_of(stock_name):
+    for e in (".mgt", ".mg"):
+        if os.path.isfile(os.path.join(d, stock_name + e)):
+            return e
+    return None
 # each value goes to the one node of its types (the SfM node is one or the other)
 sets = [(("FeatureMatching",), "maxIteration", 2048), (("StructureFromMotion", "SfMExpanding"), "localizerEstimatorMaxIterations", 4096)]
 
@@ -108,21 +116,27 @@ def add_input(text, eol, node_type, name, value):
 
 if mode == "remove":
     for _, name in variants:
-        p = os.path.join(d, name + ".mg")
-        if ours(p):
-            os.remove(p)
-            print(f"removed the pipeline template {name}.mg")
+        for e in (".mg", ".mgt"):
+            p = os.path.join(d, name + e)
+            if ours(p):
+                os.remove(p)
+                print(f"removed the pipeline template {name}{e}")
     sys.exit(0)
-if not os.path.isfile(os.path.join(d, "photogrammetry.mg")):
+if ext_of("photogrammetry") is None:
     print("no aliceVision/share/meshroom/photogrammetry.mg: not Meshroom 2025.1 or later (2023.3 already runs 2048/4096), no Fast Ransac template written")
     sys.exit(0)
+# 2025.1 ships photogrammetryExperimental, 2026.1 photogrammetryLegacy (2025.1's new chain renamed and the old one
+# kept); either one missing is the other Meshroom, not news
+one_of = ("photogrammetryExperimental", "photogrammetryLegacy")
 for stock_name, name in variants:
-    src, dst = os.path.join(d, stock_name + ".mg"), os.path.join(d, name + ".mg")
-    if not os.path.isfile(src):
-        print(f"no {stock_name}.mg in {d}: {name}.mg not written")
+    ext = ext_of(stock_name)
+    if ext is None:
+        if stock_name not in one_of:
+            print(f"no {stock_name}.mg in {d}: {name}.mg not written")
         continue
+    src, dst = os.path.join(d, stock_name + ext), os.path.join(d, name + ext)
     if os.path.exists(dst) and not ours(dst):
-        print(f"{name}.mg exists and is not Cheshire's: left alone")
+        print(f"{name}{ext} exists and is not Cheshire's: left alone")
         continue
     try:
         with open(src, "rb") as f:
@@ -130,7 +144,7 @@ for stock_name, name in variants:
             text = f.read().decode("utf-8-sig")
         stock = json.loads(text)
     except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError; RecursionError: nesting too deep
-        print(f"{stock_name}.mg does not parse as JSON: {name}.mg not written")
+        print(f"{stock_name}{ext} does not parse as JSON: {name}{ext} not written")
         continue
     eol = "\r\n" if "\r\n" in text else "\n"
     # why: "shape", or the node type whose text is not laid out as expected; types: the node type each value went to
@@ -153,10 +167,10 @@ for stock_name, name in variants:
             why = types[inp]
             break
     if why == "shape":
-        print(f"{stock_name}.mg is not the graph this expects (one FeatureMatching, one StructureFromMotion or SfMExpanding, neither value set): {name}.mg not written")
+        print(f"{stock_name}{ext} is not the graph this expects (one FeatureMatching, one StructureFromMotion or SfMExpanding, neither value set): {name}{ext} not written")
         continue
     if why:
-        print(f'{stock_name}.mg: its {why} node is not laid out as this expects (its "nodeType" line, then "inputs": {{ ending a line): {name}.mg not written')
+        print(f'{stock_name}{ext}: its {why} node is not laid out as this expects (its "nodeType" line, then "inputs": {{ ending a line): {name}{ext} not written')
         continue
     # the result must parse, carry both values, and be the stock graph otherwise; anything that raises here (an
     # inputs object the insertion broke) is the same verdict, not the end of the run
@@ -169,11 +183,11 @@ for stock_name, name in variants:
     except Exception:
         same = False
     if not same:
-        print(f"{name}.mg: the edit did not come out as the stock graph plus the two values: not written")
+        print(f"{name}{ext}: the edit did not come out as the stock graph plus the two values: not written")
         continue
     with open(dst, "wb") as f:
         f.write(new.encode("utf-8"))
-    print(f'installed the pipeline template "{label(name)}" ({name}.mg): {stock_name}.mg with {types["maxIteration"]} maxIteration 2048 '
+    print(f'installed the pipeline template "{label(name)}" ({name}{ext}): {stock_name}{ext} with {types["maxIteration"]} maxIteration 2048 '
           f"and {types['localizerEstimatorMaxIterations']} localizerEstimatorMaxIterations 4096, Meshroom 2023.3's RANSAC counts")
 PY
 }

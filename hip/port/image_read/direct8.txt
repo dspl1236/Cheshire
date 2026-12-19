@@ -228,7 +228,7 @@ bool cheshireReadDirect(const std::string& path, oiio::TypeDesc format, int ncha
     {
         const std::string colorConfigPath = getAliceVisionOCIOConfig();
         if (colorConfigPath.empty())
-            return false;  // upstream throws
+            return false;  // before 3.4.0 upstream threw here; 3.4.0's lookup throws itself when it finds no config
         // what colorconvert(dst, src, from, to, ..., &colorConfig) asks its config for
         const oiio::ColorConfig& colorConfig = cheshireColorConfig(colorConfigPath);
         const std::string toColorSpaceName = EImageColorSpace_enumToOIIOString(imageReadOptions.workingColorSpace);

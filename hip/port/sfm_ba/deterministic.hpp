@@ -19,6 +19,10 @@
 //     ordering group per pose, rig sub-pose, intrinsic and distortion block numbered by key, so
 //     Ceres' order is the key order, never the address order;
 //   * a total order where a sort broke ties by arrival (the next-best-views ranking).
+// AliceVision 3.4.0 (#2226) took two of these upstream: every track's triangulation draws from
+// createSeededGenerator(baseSeed, trackId), and the next-best-views sort breaks ties on the view id,
+// in both engines. Cheshire leaves those to upstream, so they draw what stock draws; the generator
+// per task stays for the legacy engine's resection (upstream still shares its generator there).
 // What is left is Ceres' own multi-threading: with num_threads > 1 the Schur eliminator adds the
 // chunks' contributions to the reduced matrix in arrival order. CHESHIRE_SFM_DETERMINISTIC=1 runs
 // bundle adjustment on one thread (CHESHIRE_BA_THREADS=n sets it explicitly); the OpenMP loops of

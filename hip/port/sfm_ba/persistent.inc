@@ -33,6 +33,25 @@
 // strategy switches on. The state-toggling code stays (it is what the checks validated) for the
 // solves before that switch.
 //
+// The loss functions (AliceVision 3.4.0, 85a3c1c). Upstream's problems now own their losses: getLossFunction()
+// hands out one HuberLoss per problem (and a ScaledLoss with its own HuberLoss per weighted observation), and
+// resetProblem() forgets the pointer because the problem that owned it is gone. A problem that lives across
+// solves cannot take part in that: with TAKE_OWNERSHIP, Ceres deletes a loss when the last residual block that
+// holds it is removed, so a shared loss would be freed under the residuals added after it, and resetProblem()
+// would hand out a new one at the next fresh build anyway. So this problem keeps DO_NOT_TAKE_OWNERSHIP and its
+// losses are Cheshire's: one HuberLoss with the options' parameter, and one ScaledLoss per distinct weight
+// around it (stateless, so shared), all freed after the problem in cheshireDropPersistent(). setOptions() drops
+// the problem when the Huber parameter changes, so the residuals never carry another solve's loss (before,
+// the first solve's loss object stayed whatever the later options said). getLossFunction() is never called
+// on this path.
+//
+// The pose manifolds (AliceVision 3.4.0, aceef4c). Every refined pose block now has a PoseCameraFrameManifold
+// (the step in the camera frame; locked rotation or centre removed from the tangent space), set by upstream's
+// addExtrinsicsToProblem. Step 1 below resets each pose to variable and unconstrained and lets that function set
+// the manifold again, exactly as for a fresh problem. The problem owns its manifolds (TAKE_OWNERSHIP, Ceres'
+// default) and frees a replaced one only when it is destroyed, so a pose gets a new small object per sync:
+// bounded by poses x solves while persistence lasts (off under the local strategy, i.e. past 100 poses).
+//
 // Covered: poses, intrinsics with distortion, projection residuals - incremental SfM. Rigs,
 // survey points, 2D and point constraints, rotation priors, temporal smoothness, depth observations
 // and mesh-referenced landmarks fall back to the rebuild (cheshirePersistAllowed), as does
@@ -80,17 +99,24 @@ bool BundleAdjustmentCeres::cheshirePersistAllowed(const sfmData::SfMData& sfmDa
 
 void BundleAdjustmentCeres::cheshireDropPersistent()
 {
+    // the problem first: its residual blocks hold the losses by pointer (it does not own them)
     _cheshireProblem.reset();
     _cheshireLandmarkRecs.clear();
     _cheshireSlab = 0;
+    _cheshirePersistScaledLosses.clear();
+    _cheshirePersistLoss.reset();
 }
 
 void BundleAdjustmentCeres::setOptions(const CeresOptions& options)
 {
-    // the residual blocks of a persistent problem hold the loss function by pointer, so it stays
-    const std::shared_ptr<ceres::LossFunction> loss = _ceresOptions.lossFunction;
+    // a persistent problem's residual blocks hold its Huber loss: another parameter means another problem
+    const bool lossChanged = options.lossParameter != _ceresOptions.lossParameter;
     _ceresOptions = options;
-    _ceresOptions.lossFunction = loss;
+    if (lossChanged && _cheshireProblem)
+    {
+        ALICEVISION_LOG_INFO("cheshire: BA persistent: the Huber loss parameter changed, rebuilding the problem");
+        cheshireDropPersistent();
+    }
 }
 
 bool BundleAdjustmentCeres::cheshirePersistentBuild(const sfmData::SfMData& sfmData, ERefineOptions refineOptions, std::vector<ceres::ResidualBlockId>& landmarksBlockIds)
@@ -128,6 +154,9 @@ bool BundleAdjustmentCeres::cheshirePersistentBuild(const sfmData::SfMData& sfmD
         options.enable_fast_removal = true;
         options.disable_all_safety_checks = true;
         _cheshireProblem = std::make_unique<ceres::Problem>(options);
+        // the losses this problem's residual blocks use, Cheshire's (see the top of this file)
+        _cheshirePersistLoss = std::make_unique<ceres::HuberLoss>(_ceresOptions.lossParameter);
+        _cheshirePersistScaledLosses.clear();
     }
     ceres::Problem& problem = *_cheshireProblem;
     _statistics = Statistics();
@@ -214,14 +243,21 @@ bool BundleAdjustmentCeres::cheshirePersistentBuild(const sfmData::SfMData& sfmD
         }
         return views.emplace(viewId, e).first->second;
     };
-    ceres::LossFunction* lossFunction = _ceresOptions.lossFunction.get();
+    ceres::LossFunction* const lossFunction = _cheshirePersistLoss.get();
     const auto addResidual = [&](double* landmarkBlock, IndexT viewId, const sfmData::Observation& observation) -> ceres::ResidualBlockId {
         const ViewBlocks& v = viewBlocks(viewId);
         if (!v.ok)
             return nullptr;
+        // upstream's getLossFunction(weight): the Huber loss, scaled for a weighted observation (ScaledLoss over a
+        // HuberLoss of the same parameter evaluates the same; shared per weight, owned here)
         ceres::LossFunction* weightedLossFunction = lossFunction;
         if (observation.getWeight() != 1.0)
-            weightedLossFunction = new ceres::ScaledLoss(lossFunction, observation.getWeight(), ceres::TAKE_OWNERSHIP);
+        {
+            std::unique_ptr<ceres::LossFunction>& scaled = _cheshirePersistScaledLosses[observation.getWeight()];
+            if (!scaled)
+                scaled = std::make_unique<ceres::ScaledLoss>(lossFunction, observation.getWeight(), ceres::DO_NOT_TAKE_OWNERSHIP);
+            weightedLossFunction = scaled.get();
+        }
         ceres::CostFunction* costFunction = cheshire::createProjectionCost(false, v.intrinsicObject, observation);
         double* params[4] = {v.intrinsic, v.distortion, v.pose, landmarkBlock};
         return problem.AddResidualBlock(costFunction, weightedLossFunction, params, 4);

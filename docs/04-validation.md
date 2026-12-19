@@ -5755,3 +5755,123 @@ finished `SUCCESS`, and no set dropped a view. The node columns are seconds.
 - We have no numbers of our own for south-building or gerrard-hall: these are the first, and the first from an R9700.
 - The ten-minute check on the same card puts every view at least 96.2 % within 1 % (issue #9, docs/packages.md). A
   fresh source build at f908057 with `ROCM_PATH=/usr` gave the same numbers (docs/06, Fedora).
+
+## After 0.4.7: the move to AliceVision 3.4.0, three Meshrooms on both AMD hosts (2026-12-18)
+
+The submodule moved from f2447d4 to v3.4.0 (5aa615b), the AliceVision of Meshroom 2026.1, with patches/0002 rebased onto
+it (docs/06, AliceVision 3.4.0). Both gates ran the working copy's `verify_end_to_end.py`, which runs each config's chain
+on 2026.1's renamed templates (`PIPELINES_2026`): the old chain's configs (`base`, `fastransac`, `verify`, `defaults`,
+`cpufallback`) run Photogrammetry Legacy there, and the configs written for 2025.1's Photogrammetry Experimental
+(`experimental`, `fastransacexp`, `verifyexp`) run 2026.1's Photogrammetry, the same chain. Both 2026.1 installs were the
+first 2026.1.0 pre-release (2026-12-14, 5934348) with #2304's two lines applied to its `PrepareDenseScene.py` by hand:
+without them that build skips PrepareDenseScene in Photogrammetry Legacy (alicevision/Meshroom#3336), and the harness
+skips the old chain's configs. Meshroom re-published 2026.1.0 on 2026-12-18 (1aabbbb) on AliceVision 5aa615b, which
+carries the fix.
+
+| host | 2026.1: mini6 | 2026.1: 41 views | 2025.1: mini6 | 2025.1: 41 views | 2023.3: mini6 |
+|---|---|---|---|---|---|
+| Windows AMD, RX 9070 (composed bundle, rocm7.2 gfx12-generic) | 8/8 | base 316 s, experimental 292 s, verify 759 s, verifyexp 760 s | 8/8 | base 291 s, experimental 261 s | 4/4 |
+| Linux AMD, RX 6750 XT on lgpu-pc (WSL-built HIP+USD tarball) | 7/7 | base 667 s, experimental 647 s | 7/7 | base 652 s, experimental 627 s | 3/3 |
+
+**One chain, one result, on either Meshroom.** The depth maps depend on the chain, not on the Meshroom that ran it:
+on the RX 9070, mini6's old chain gives `b46fc2f27b619442` on 2025.1 and 2026.1, the new chain `144ad4931b5bad71`
+(`fastransacexp` `cada827181bb30f6`), the 41 views `3466d85aac4ed13a` and `6a2acc7d5ceb4e18`; `fastransac` gives
+2023.3's `base`, `53064becb2434b90`, as its RANSAC counts are 2023.3's. On lgpu-pc the same pattern: mini6
+`0e7a1ced964176d0` and `fa486a9bc7172678` (`fastransacexp` `708bc543a3e83f6a`), `fastransac` and 2023.3 `base`
+`3e28aef57c56a4f6`, the 41 views `501117f94b978b90` and `bd43ab73fcf89fbc`. They are new digests against 0.4.7's gate:
+3.4.0's own changes move the results (docs/06). The 41 views on the
+RX 9070: 41 of 41 posed, 91,372 landmarks and RMSE 1.31392 on the old chain, 91,427 on the new, 2.34 M and 2.37 M faces;
+on lgpu-pc 91,487 and 91,501 landmarks, 2.35 M and 2.38 M faces. 0.4.7 had 91,475 to 91,503.
+
+**Windows: one core (step 3e).** The first Windows gate failed every new-chain config at 13 of 14 ports: SfMExpanding
+ran but printed none of Cheshire's lines, and `verifyexp` also missed the SfM filter and NACRANSAC batch checks. Upstream
+commit 2472357 ("Massive removal of unused includes") took `#include "system.hpp"` out of `system/cpu.cpp`, and
+`__WINDOWS__` is defined only there, so on Windows `get_total_cpus()` reaches its `return 1`. `HardwareContext::
+getMaxThreads()` then returns 1, and every program that sizes its OpenMP team from it runs on one thread
+(SfMExpanding, IncrementalSfM, RelativePoseEstimating, TracksBuilding, SfMBootstrapping, Texturing; FeatureExtraction
+sizes its jobs from it). The log shows "Detected core count: 1" under "OpenMP will use 12 cores". Cheshire's threaded
+SfM filters (10d) and NACRANSAC batches (9b) saw one core and stood down. Stock Meshroom 2026.1.0 for Windows has it,
+and so does develop at fd2149b (2026-12-16); Linux and macOS are unaffected, and `MemoryInfo.cpp` still includes the
+header. Step 3e puts the include back. The second gate (all 26 above) gives the first gate's depth maps digest for
+digest, so the thread count changes only the time:
+
+| RX 9070 | 1 core (first gate) | 12 cores (3e) |
+|---|---|---|
+| 2025.1, 41 views: base / experimental | 407 s / 458 s | 291 s / 261 s |
+| 2026.1, 41 views: base / experimental | 392 s / 417 s | 316 s / 292 s |
+| 2026.1, 41 views: verify / verifyexp | 869 s / 915 s | 759 s / 760 s |
+| mini6 `defaults`, 2023.3 / 2025.1 / 2026.1 | 125 s / 120 s / 125 s | 60 s / 65 s / 70 s |
+
+0.4.7's gate on 2025.1: base 292 s, experimental 283 s, verify 732 s, verifyexp 793 s.
+
+**lgpu-pc: no AVX2.** The `verify` and `verifyexp` configs failed on lgpu-pc's FX-8120 the first time: FeatureMatching's
+self-check expected the 7-point four-lane SVD line, and a CPU without AVX2 and FMA fits one model at a time through
+Eigen and says so. The assertion now takes either line; the five configs, checked again on their finished runs
+(`CHESHIRE_E2E_RESUME=1`), pass.
+
+**Stock 2026.1 against ours, node by node.** `build/av-rebase/replay26.py` runs each SfM-chain node of a stock Meshroom
+2026.1.0 Windows run (2026.12.14-5934348, AliceVision 16d1f5db, which differs from 5aa615b only by #2304's Python node
+change) again with our program on stock's own inputs, and compares the outputs file by file:
+
+- Ours gives the same bytes run to run, and with 1 and 12 threads, on every node, mini6 and the 41 views. Stock's own
+  SfMExpanding does not: two stock runs on the same inputs differ.
+- TracksBuilding, SfMBootstrapping and SfMColorizing give stock's bytes. SfMTransform's poses differ by at most
+  1e-8 on a scene 9.7 units across (the scale in its eleventh digit): rounding.
+- FeatureMatching differs by design: Cheshire's GPU matcher is an exact 2-NN search, stock's ANN_L2 an approximate
+  kd-tree. The putative matches already differ (one pair: stock 73, ours 53 on the GPU and 70 on the CPU), and about
+  10 % of the final matches.
+- RelativePoseEstimating: 17 of 26 pairs differ at about 1e-13, and 9 pairs picked a different RANSAC model with a
+  score within rounding of stock's: compiler and Eigen rounding, not a change of method. `CHESHIRE_ACR_BOUND=0` and
+  `CHESHIRE_ACR_PAIRSORT=1` give our default's bytes on both RelativePoseEstimating and FeatureMatching.
+
+The 41 views' SfM chain on the same inputs, seconds (stock's `elapsedTime`; stock's Windows programs carry the
+one-core bug, so its threaded nodes ran on one thread):
+
+| node | stock 2026.1.0 | Cheshire |
+|---|---|---|
+| FeatureMatching | 48.1 | 12.9 |
+| TracksBuilding | 3.7 | 2.3 |
+| RelativePoseEstimating | 30.8 | 9.4 |
+| SfMBootstrapping | 12.5 | 2.2 |
+| SfMExpanding | 297.5 | 29.2 |
+| SfMTransform | 0.4 | 0.4 |
+| SfMColorizing | 4.7 | 1.1 |
+| chain | about 397 | about 58 |
+
+A full stock 2026.1.0 run of the 41 views poses 41 of 41 with 80,401 landmarks from CPU SIFT, against our 91,427 from
+GPU SIFT: different features, so the counts do not compare.
+
+**The rebase's own checks** (`build/av-rebase/checks.sh`, after the second gate on the same bundle, Meshroom 2026.1's
+Photogrammetry on the 41 views unless named). Six runs "fail" the harness by design: their switch turns off the step
+whose announcement the harness requires (the AC-RANSAC bound, the matcher overlap, the tile overlap, Grin's line under
+shadow mode); the results are the numbers below.
+
+- **Jacobians on 3.4.0's pose manifold** (`CHESHIRE_BA_CHECK=1`). Analytic against autodiff, new chain: 69 solves,
+  Jacobians 130.7 M of 505.0 M values differ, by at most 2.7e-12 absolute and 7.5e-10 relative; the old chain on
+  2025.1, 68 solves, the same bounds (2.7e-12, 1.3e-9). The residuals now differ too, 8.1 M of 64.2 M values by at most
+  1.8e-12, where 0.3.4's check found none. Most likely 3.4.0's changes to the reference (c828202's functor, ec7dc0f's
+  weighting) reordered its sums; not traced further, as the bound is rounding. Stride against autodiff on mini6: 0 of
+  1.69 M residual and 0 of 13.4 M Jacobian values differ, bit for bit as before.
+- **Grin against Ceres** (`CHESHIRE_BA_SHADOW=1`, `build/ba037/shadow.py`): 69 of 69 solves take the same number of
+  iterations, no trajectory parts, final costs within 8.9e-15 relative, parameters within 6.4e-12; Grin 6.0 s
+  against Ceres' 26.8 s. Shadow mode keeps Ceres' answer, so its depth maps are not the default's.
+- **The direct build** (`CHESHIRE_BA_DIRECT=check`): 69 of 69 solves "same" against the Problem path, digests in and
+  out.
+- **The persistent Problem (5r)** never runs in a default run: the direct build takes every solve, so
+  `CHESHIRE_BA_PERSIST_CHECK=1` and `CHESHIRE_BA_PERSIST=0` on the gate's configs printed nothing and changed nothing.
+  Replayed on the old chain's 41 views with `CHESHIRE_BA_DIRECT=0` (`replay26.py` on the gate's cache, dev build):
+  136 of 136 checks after a sync and 56 of 56 before one consistent over two runs, which give the same outputs. The
+  persistent runs end with 91,382 landmarks, the rebuild with 91,372 like the default direct build (the persistent
+  Problem sums in creation order); 70.4 s and 70.5 s persistent, 74.5 s and 74.6 s rebuilt, 70.1 s for the default.
+- **AC-RANSAC's bound (8d) against 3.4.0's own NFA skip** (`CHESHIRE_ACR_BOUND=0`, and with `CHESHIRE_ACR_PAIRSORT=1`
+  for stock AC-RANSAC): the default's depth maps (`6a2acc7d5ceb4e18`), and the replay above found the bytes the
+  same. FeatureMatching 31.4 s and 32.0 s without the bound, 14.4 s to 16.6 s with it over five default runs;
+  RelativePoseEstimating 8.4 s and 8.5 s against 6.5 s to 7.5 s. 8d stays.
+- **NACRANSAC's batches with the bound off** (mini6, `CHESHIRE_ACR_BATCH_CHECK=1`): 4 of 4 calls returned the loop's
+  model, inliers, error and NFA and left the generator where the loop leaves it.
+- **The overlaps off** (mini6): `CHESHIRE_FM_OVERLAP=0` and `CHESHIRE_DEPTHMAP_TILE_OVERLAP=0` give the default's depth
+  maps (`144ad4931b5bad71`).
+- **CheshireJPG** (mini6, the harness's `gpujpeg` config; the checks script had set only the check switch, which does
+  nothing without `CHESHIRE_GPU_JPEG=1`): 11 of 11 images identical to libjpeg-turbo, 11 decoded on the device, the
+  `base` depth maps.
+- **The legacy engine without the task seeds** (2025.1 mini6, `CHESHIRE_SFM_TASK_SEED=0`): runs, 8 of 8 ports.
